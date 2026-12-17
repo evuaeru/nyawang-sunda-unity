@@ -181,5 +181,26 @@ namespace NyawangSunda.Data
         };
 
         public static int TotalCount => Seeds.Length;
+
+        public static List<CulturalItemData> CreateAll()
+        {
+            List<CulturalItemData> list = new List<CulturalItemData>(Seeds.Length);
+            for (int i = 0; i < Seeds.Length; i++)
+            {
+                ItemSeed seed = Seeds[i];
+                list.Add(new CulturalItemData
+                {
+                    id = seed.Id,
+                    category = seed.Category,
+                    categoryLabel = GetCategoryLabel(seed.Category),
+                    title = seed.Title,
+                    subtitle = seed.Subtitle,
+                    definisi = seed.Definisi,
+                    ciriKhas = seed.CiriKhas,
+                    sejarah = seed.Sejarah
+                });
+            }
+            return list;
+        }
     }
 }

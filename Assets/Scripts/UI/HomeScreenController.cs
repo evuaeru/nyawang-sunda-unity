@@ -1,4 +1,6 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using NyawangSunda.Data;
 using TMPro;
 using UnityEngine;
@@ -6,33 +8,40 @@ using UnityEngine.UI;
 
 namespace NyawangSunda.UI
 {
-    public class HomeScreenController : MonoBehaviour
+    public sealed class HomeScreenController : MonoBehaviour
     {
-        [Header("Navigation Buttons")]
-        [SerializeField] private Button btnMulaiScan;
-        [SerializeField] private Button btnKoleksiBudaya;
-        [SerializeField] private Button btnCaraPakai;
-        [SerializeField] private Button btnTutorial;
+        [SerializeField] private Button mulaiScanButton;
+        [SerializeField] private Button koleksiMenuButton;
+        [SerializeField] private Button caraPakaiMenuButton;
+        [SerializeField] private Button tutorialButton;
+        [SerializeField] private Button lihatSemuaButton;
+        [SerializeField] private TMP_Text heroProgressPillText;
 
-        [Header("Sorotan Budaya Card")]
         [SerializeField] private Image sorotanLockedImage;
         [SerializeField] private GameObject sorotanUnlockedGroup;
         [SerializeField] private Image sorotanUnlockedThumb;
-        [SerializeField] private TMP_Text sorotanUnlockedCategory;
         [SerializeField] private TMP_Text sorotanUnlockedTitle;
         [SerializeField] private TMP_Text sorotanUnlockedDesc;
-        [SerializeField] private Button btnSorotanCard;
+        [SerializeField] private Button sorotanCardButton;
 
-        [Header("Header Status")]
-        [SerializeField] private TMP_Text collectionProgressPillText;
+        [Header("Entrance Animation Targets")]
+        [SerializeField] private RectTransform heroContainer;
+        [SerializeField] private RectTransform ctaContainer;
+        [SerializeField] private RectTransform menuRowContainer;
+        [SerializeField] private RectTransform sorotanSectionContainer;
 
-        private CulturalItemData _currentSpotlightItem;
+        [Header("Item Thumbnails (1..12)")]
+        [SerializeField] private string[] itemIds;
+        [SerializeField] private Sprite[] itemThumbSprites;
 
-        public event Action OnScanRequested;
-        public event Action OnCatalogRequested;
+        private readonly Dictionary<string, Sprite> _thumbLookup = new Dictionary<string, Sprite>();
+        private Coroutine _entranceCo;
+
+        public event Action OnMulaiScanRequested;
+        public event Action OnKoleksiRequested;
         public event Action OnCaraPakaiRequested;
         public event Action OnTutorialRequested;
-        public event Action<CulturalItemData> OnSpotlightItemRequested;
+        public event Action OnSorotanClicked;
 
         public void Configure(
             Button mulaiScan,
@@ -48,81 +57,122 @@ namespace NyawangSunda.UI
             TMP_Text unlockedDsc,
             Button sorotanBtn)
         {
-            btnMulaiScan = mulaiScan;
-            btnKoleksiBudaya = koleksi;
-            btnCaraPakai = caraPakai;
-            btnTutorial = tutorial;
-            collectionProgressPillText = progressPill;
+            mulaiScanButton = mulaiScan;
+            koleksiMenuButton = koleksi;
+            caraPakaiMenuButton = caraPakai;
+            tutorialButton = tutorial;
+            heroProgressPillText = progressPill;
             sorotanLockedImage = lockedImg;
             sorotanUnlockedGroup = unlockedGrp;
             sorotanUnlockedThumb = unlockedThumb;
-            sorotanUnlockedCategory = unlockedCat;
+            _ = unlockedCat; // Figma unlocked Sorotan does not show category subtitle, only title + desc
             sorotanUnlockedTitle = unlockedTtl;
             sorotanUnlockedDesc = unlockedDsc;
-            btnSorotanCard = sorotanBtn;
+            sorotanCardButton = sorotanBtn;
+        }
+
+        public void ConfigureExtras(
+            Button lihatSemua,
+            string[] ids,
+            Sprite[] thumbs,
+            RectTransform hero,
+            RectTransform cta,
+            RectTransform menuRow,
+            RectTransform sorotanSection)
+        {
+            lihatSemuaButton = lihatSemua;
+            itemIds = ids;
+            itemThumbSprites = thumbs;
+            heroContainer = hero;
+            ctaContainer = cta;
+            menuRowContainer = menuRow;
+            sorotanSectionContainer = sorotanSection;
+            BuildThumbLookup();
         }
 
         private void Awake()
         {
-            if (btnMulaiScan != null) btnMulaiScan.onClick.AddListener(() => OnScanRequested?.Invoke());
-            if (btnKoleksiBudaya != null) btnKoleksiBudaya.onClick.AddListener(() => OnCatalogRequested?.Invoke());
-            if (btnCaraPakai != null) btnCaraPakai.onClick.AddListener(() => OnCaraPakaiRequested?.Invoke());
-            if (btnTutorial != null) btnTutorial.onClick.AddListener(() => OnTutorialRequested?.Invoke());
-            if (btnSorotanCard != null)
+            BuildThumbLookup();
+            if (mulaiScanButton != null) mulaiScanButton.onClick.AddListener(() => OnMulaiScanRequested?.Invoke());
+            if (koleksiMenuButton != null) koleksiMenuButton.onClick.AddListener(() => OnKoleksiRequested?.Invoke());
+            if (caraPakaiMenuButton != null) caraPakaiMenuButton.onClick.AddListener(() => OnCaraPakaiRequested?.Invoke());
+            if (tutorialButton != null) tutorialButton.onClick.AddListener(() => OnTutorialRequested?.Invoke());
+            if (lihatSemuaButton != null) lihatSemuaButton.onClick.AddListener(() => OnKoleksiRequested?.Invoke());
+            if (sorotanCardButton != null) sorotanCardButton.onClick.AddListener(() => OnSorotanClicked?.Invoke());
+        }
+
+        private void OnEnable()
+        {
+            if (_entranceCo != null) StopCoroutine(_entranceCo);
+            _entranceCo = StartCoroutine(PlayStaggeredEntrance());
+        }
+
+        private void OnDisable()
+        {
+            if (_entranceCo != null) StopCoroutine(_entranceCo);
+        }
+
+        private IEnumerator PlayStaggeredEntrance()
+        {
+            if (heroContainer != null)
+                StartCoroutine(NyawangUIAnimator.AnimateFadeSlide(null, NyawangUIAnimator.EnsureCanvasGroup(heroContainer.gameObject), 0f, 1f, Vector2.zero, Vector2.zero, 0.25f, 0f));
+            if (ctaContainer != null)
+                StartCoroutine(NyawangUIAnimator.AnimateScaleFade(ctaContainer, NyawangUIAnimator.EnsureCanvasGroup(ctaContainer.gameObject), 0.96f, 1f, 0f, 1f, 0.28f, 0.04f, true));
+            if (menuRowContainer != null)
+                StartCoroutine(NyawangUIAnimator.AnimateScaleFade(menuRowContainer, NyawangUIAnimator.EnsureCanvasGroup(menuRowContainer.gameObject), 0.96f, 1f, 0f, 1f, 0.28f, 0.09f, true));
+            if (sorotanSectionContainer != null)
+                StartCoroutine(NyawangUIAnimator.AnimateScaleFade(sorotanSectionContainer, NyawangUIAnimator.EnsureCanvasGroup(sorotanSectionContainer.gameObject), 0.96f, 1f, 0f, 1f, 0.28f, 0.14f, true));
+            yield break;
+        }
+
+        private void BuildThumbLookup()
+        {
+            _thumbLookup.Clear();
+            if (itemIds == null || itemThumbSprites == null) return;
+            int len = Mathf.Min(itemIds.Length, itemThumbSprites.Length);
+            for (int i = 0; i < len; i++)
             {
-                btnSorotanCard.onClick.AddListener(() =>
+                if (!string.IsNullOrEmpty(itemIds[i]) && itemThumbSprites[i] != null)
                 {
-                    if (_currentSpotlightItem != null)
-                    {
-                        OnSpotlightItemRequested?.Invoke(_currentSpotlightItem);
-                    }
-                    else
-                    {
-                        OnScanRequested?.Invoke();
-                    }
-                });
+                    _thumbLookup[itemIds[i]] = itemThumbSprites[i];
+                }
             }
         }
 
-        public void Refresh(int unlockedCount, int totalCount, CulturalItemData spotlightItem)
+        public void Refresh(int unlockedCount, int totalCount, CulturalItemData highlightedItem, Sprite highlightSprite)
         {
-            _currentSpotlightItem = spotlightItem;
+            BuildThumbLookup();
 
-            if (collectionProgressPillText != null)
+            if (heroProgressPillText != null)
             {
-                collectionProgressPillText.text = unlockedCount > 0
-                    ? $"Terkoleksi {unlockedCount}/{totalCount}"
-                    : "Scan Kartu AR";
+                heroProgressPillText.text = unlockedCount > 0
+                    ? $"{unlockedCount}/{totalCount} Koleksi"
+                    : "12 Koleksi Budaya";
             }
 
-            bool hasUnlocked = spotlightItem != null;
+            bool hasHighlight = highlightedItem != null && unlockedCount > 0;
             if (sorotanLockedImage != null)
             {
-                sorotanLockedImage.gameObject.SetActive(!hasUnlocked);
-            }
-            if (sorotanUnlockedGroup != null)
-            {
-                sorotanUnlockedGroup.SetActive(hasUnlocked);
+                sorotanLockedImage.gameObject.SetActive(!hasHighlight);
             }
 
-            if (hasUnlocked)
+            if (sorotanUnlockedGroup != null)
             {
-                if (sorotanUnlockedThumb != null && spotlightItem.unlockedSprite != null)
+                sorotanUnlockedGroup.SetActive(hasHighlight);
+            }
+
+            if (hasHighlight)
+            {
+                if (sorotanUnlockedThumb != null)
                 {
-                    sorotanUnlockedThumb.sprite = spotlightItem.unlockedSprite;
+                    Sprite thumb = null;
+                    if (!string.IsNullOrEmpty(highlightedItem.id) && _thumbLookup.TryGetValue(highlightedItem.id, out Sprite found))
+                        thumb = found;
+                    sorotanUnlockedThumb.sprite = thumb != null ? thumb : highlightSprite;
+                    sorotanUnlockedThumb.preserveAspect = true;
                 }
-                if (sorotanUnlockedCategory != null)
-                {
-                    sorotanUnlockedCategory.text = spotlightItem.categoryLabel;
-                }
-                if (sorotanUnlockedTitle != null)
-                {
-                    sorotanUnlockedTitle.text = spotlightItem.title;
-                }
-                if (sorotanUnlockedDesc != null)
-                {
-                    sorotanUnlockedDesc.text = spotlightItem.definisi;
-                }
+                if (sorotanUnlockedTitle != null) sorotanUnlockedTitle.text = highlightedItem.title;
+                if (sorotanUnlockedDesc != null) sorotanUnlockedDesc.text = highlightedItem.definisi;
             }
         }
     }

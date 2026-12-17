@@ -1,3 +1,5 @@
+using System;
+using System.Collections;
 using System.Collections.Generic;
 using NyawangSunda.Data;
 using UnityEngine;
@@ -14,30 +16,33 @@ namespace NyawangSunda.UI
         Credit
     }
 
-    public class NyawangUIManager : MonoBehaviour
+    public sealed class NyawangUIManager : MonoBehaviour
     {
-        [Header("Data & Progress")]
-        [SerializeField] private List<CulturalItemData> catalogItems = new List<CulturalItemData>();
+        [Header("Database & Services")]
+        [SerializeField] private List<CulturalItemData> items = new List<CulturalItemData>();
         [SerializeField] private CollectionProgressService progressService;
 
-        [Header("Screens")]
+        [Header("Screen Controllers")]
         [SerializeField] private SplashScreenController splashScreen;
         [SerializeField] private HomeScreenController homeScreen;
         [SerializeField] private CatalogScreenController catalogScreen;
-        [SerializeField] private CameraARController cameraARScreen;
+        [SerializeField] private CameraARController cameraScreen;
         [SerializeField] private ARResultController arResultScreen;
         [SerializeField] private CreditScreenController creditScreen;
-
-        [Header("Overlays & Navigation")]
         [SerializeField] private CaraPakaiModalController caraPakaiModal;
         [SerializeField] private TutorialOverlayController tutorialOverlay;
         [SerializeField] private TaskbarController taskbar;
 
         private AppScreen _currentScreen = AppScreen.Splash;
         private AppScreen _arReturnScreen = AppScreen.Home;
+        private CulturalItemData _selectedItem;
+        private int _pendingNotificationCount;
+        private Coroutine _transitionCo;
+
+        public AppScreen CurrentScreen => _currentScreen;
 
         public void Configure(
-            List<CulturalItemData> items,
+            List<CulturalItemData> database,
             CollectionProgressService progress,
             SplashScreenController splash,
             HomeScreenController home,
@@ -47,306 +52,425 @@ namespace NyawangSunda.UI
             CreditScreenController credit,
             CaraPakaiModalController caraPakai,
             TutorialOverlayController tutorial,
-            TaskbarController sharedTaskbar)
+            TaskbarController bar)
         {
-            catalogItems = items ?? new List<CulturalItemData>();
+            items = database ?? new List<CulturalItemData>();
             progressService = progress;
             splashScreen = splash;
             homeScreen = home;
             catalogScreen = catalog;
-            cameraARScreen = cameraAr;
+            cameraScreen = cameraAr;
             arResultScreen = arResult;
             creditScreen = credit;
             caraPakaiModal = caraPakai;
             tutorialOverlay = tutorial;
-            taskbar = sharedTaskbar;
+            taskbar = bar;
         }
 
         private void Awake()
         {
+            if (items == null || items.Count == 0)
+            {
+                items = CulturalDatabase.CreateAll();
+            }
+
             if (progressService == null)
             {
                 progressService = GetComponent<CollectionProgressService>();
-                if (progressService == null)
-                {
-                    progressService = gameObject.AddComponent<CollectionProgressService>();
-                }
+                if (progressService == null) progressService = gameObject.AddComponent<CollectionProgressService>();
             }
 
-            BindEvents();
+            progressService.Load();
+            WireEvents();
         }
 
         private void Start()
         {
-            progressService.Load();
-
-            if (catalogScreen != null)
-            {
-                catalogScreen.Initialize(catalogItems, progressService.IsUnlocked);
-            }
-            if (cameraARScreen != null)
-            {
-                cameraARScreen.Initialize(catalogItems, progressService.IsUnlocked);
-            }
-
-            RefreshProgressBoundViews();
-            ShowScreen(AppScreen.Splash);
+            RefreshAllViews();
+            NavigateTo(AppScreen.Splash, false);
         }
 
-        private void Update()
+        private void WireEvents()
         {
-            if (!Input.GetKeyDown(KeyCode.Escape)) return;
-
-            if (tutorialOverlay != null && tutorialOverlay.gameObject.activeSelf)
-            {
-                tutorialOverlay.gameObject.SetActive(false);
-                return;
-            }
-            if (caraPakaiModal != null && caraPakaiModal.gameObject.activeSelf)
-            {
-                CloseCaraPakaiModal();
-                return;
-            }
-            if (_currentScreen == AppScreen.ARResult)
-            {
-                ShowScreen(_arReturnScreen);
-                return;
-            }
-            if (_currentScreen == AppScreen.CameraAR || _currentScreen == AppScreen.Catalog || _currentScreen == AppScreen.Credit)
-            {
-                ShowScreen(AppScreen.Home);
-            }
-        }
-
-        private void BindEvents()
-        {
-            if (progressService != null)
-            {
-                progressService.OnProgressChanged += RefreshProgressBoundViews;
-            }
-
             if (splashScreen != null)
             {
-                splashScreen.OnEnterHomeRequested += () => ShowScreen(AppScreen.Home);
+                splashScreen.OnEnterHomeRequested += () => NavigateTo(AppScreen.Home);
             }
 
             if (homeScreen != null)
             {
-                homeScreen.OnScanRequested += () => ShowScreen(AppScreen.CameraAR);
-                homeScreen.OnCatalogRequested += () => ShowScreen(AppScreen.Catalog);
-                homeScreen.OnCaraPakaiRequested += OpenCaraPakaiModal;
-                homeScreen.OnTutorialRequested += OpenTutorialOverlay;
-                homeScreen.OnSpotlightItemRequested += item => OpenResultScreen(item, fromCatalogStudio: true, startExpanded: false, returnTo: AppScreen.Home);
+                homeScreen.OnMulaiScanRequested += () => NavigateTo(AppScreen.CameraAR);
+                homeScreen.OnKoleksiRequested += () => OpenCatalogScreen(true);
+                homeScreen.OnCaraPakaiRequested += ShowCaraPakaiModal;
+                homeScreen.OnTutorialRequested += StartTutorialFlow;
+                homeScreen.OnSorotanClicked += HandleSorotanClicked;
             }
 
             if (catalogScreen != null)
             {
-                catalogScreen.OnBackRequested += () => ShowScreen(AppScreen.Home);
-                catalogScreen.OnScanRequested += () => ShowScreen(AppScreen.CameraAR);
-                catalogScreen.OnUnlockedItemClicked += item => OpenResultScreen(item, fromCatalogStudio: true, startExpanded: true, returnTo: AppScreen.Catalog);
-                catalogScreen.OnDemoToggleAllRequested += HandleDemoToggleAll;
+                catalogScreen.SetData(items, IsUnlocked);
+                catalogScreen.OnBackRequested += () => NavigateTo(AppScreen.Home);
+                catalogScreen.OnUnlockedItemSelected += item => OpenARResult(item, true, AppScreen.Catalog);
+                catalogScreen.OnScanFromLockedToastRequested += () => NavigateTo(AppScreen.CameraAR);
+                catalogScreen.OnDemoToggleRequested += ToggleDemoUnlockAll;
             }
 
-            if (cameraARScreen != null)
+            if (cameraScreen != null)
             {
-                cameraARScreen.OnBackRequested += () => ShowScreen(AppScreen.Home);
-                cameraARScreen.OnCardScanned += HandleCardScanned;
+                cameraScreen.SetCatalogItems(items, IsUnlocked);
+                cameraScreen.OnBackRequested += () => NavigateTo(AppScreen.Home);
+                cameraScreen.OnCardScanned += HandleCardScanned;
             }
 
             if (arResultScreen != null)
             {
-                arResultScreen.OnBackRequested += () => ShowScreen(_arReturnScreen);
+                arResultScreen.OnBackRequested += () => NavigateTo(_arReturnScreen);
             }
 
             if (creditScreen != null)
             {
-                creditScreen.OnBackRequested += () => ShowScreen(AppScreen.Home);
+                creditScreen.OnBackRequested += () => NavigateTo(AppScreen.Home);
             }
 
             if (caraPakaiModal != null)
             {
-                caraPakaiModal.OnCloseRequested += CloseCaraPakaiModal;
+                caraPakaiModal.OnCloseRequested += HideCaraPakaiModal;
+            }
+
+            if (tutorialOverlay != null)
+            {
+                tutorialOverlay.OnScreenContextRequired += HandleTutorialContext;
+                tutorialOverlay.OnTutorialCompleted += HandleTutorialCompleted;
             }
 
             if (taskbar != null)
             {
-                taskbar.OnScanClicked += () =>
+                taskbar.OnTabSelected += HandleTaskbarTabSelected;
+                taskbar.OnScanCenterClicked += () =>
                 {
-                    CloseCaraPakaiModal();
-                    ShowScreen(AppScreen.CameraAR);
+                    if (caraPakaiModal != null && caraPakaiModal.gameObject.activeSelf)
+                    {
+                        caraPakaiModal.HideAnimated();
+                    }
+                    NavigateTo(AppScreen.CameraAR);
                 };
-                taskbar.OnTabClicked += HandleTaskbarTab;
+            }
+
+            if (progressService != null)
+            {
+                progressService.OnProgressChanged += RefreshAllViews;
             }
         }
 
-        public void ShowScreen(AppScreen screen)
+        private void HandleTutorialContext(TutorialTargetScreen screenCtx)
         {
+            switch (screenCtx)
+            {
+                case TutorialTargetScreen.Home:
+                    NavigateTo(AppScreen.Home, true);
+                    break;
+                case TutorialTargetScreen.Camera:
+                    NavigateTo(AppScreen.CameraAR, true);
+                    break;
+                case TutorialTargetScreen.ARResult:
+                    CulturalItemData demoItem = items != null && items.Count > 0 ? items[0] : null;
+                    if (demoItem != null)
+                    {
+                        _selectedItem = demoItem;
+                        _arReturnScreen = AppScreen.Home;
+                        arResultScreen?.ShowItem(demoItem, false);
+                    }
+                    NavigateTo(AppScreen.ARResult, true);
+                    break;
+            }
+        }
+
+        private void HandleTutorialCompleted()
+        {
+            if (caraPakaiModal != null && caraPakaiModal.gameObject.activeSelf)
+            {
+                caraPakaiModal.HideAnimated();
+            }
+            NavigateTo(AppScreen.Home, true);
+        }
+
+        private void HandleTaskbarTabSelected(TaskbarTab tab)
+        {
+            if (tab != TaskbarTab.Panduan && caraPakaiModal != null && caraPakaiModal.gameObject.activeSelf)
+            {
+                caraPakaiModal.HideAnimated();
+            }
+
+            switch (tab)
+            {
+                case TaskbarTab.Beranda:
+                    NavigateTo(AppScreen.Home);
+                    break;
+                case TaskbarTab.Koleksi:
+                    OpenCatalogScreen(true);
+                    break;
+                case TaskbarTab.Panduan:
+                    if (_currentScreen != AppScreen.Home && _currentScreen != AppScreen.Catalog && _currentScreen != AppScreen.Credit)
+                    {
+                        NavigateTo(AppScreen.Home);
+                    }
+                    ShowCaraPakaiModal();
+                    break;
+                case TaskbarTab.Credit:
+                    NavigateTo(AppScreen.Credit);
+                    break;
+            }
+        }
+
+        private void OpenCatalogScreen(bool clearNotifications)
+        {
+            if (clearNotifications)
+            {
+                _pendingNotificationCount = 0;
+                taskbar?.SetNotificationCount(0);
+            }
+            RefreshAllViews();
+            NavigateTo(AppScreen.Catalog);
+        }
+
+        private void ShowCaraPakaiModal()
+        {
+            if (caraPakaiModal == null) return;
+            caraPakaiModal.ShowAnimated();
+            taskbar?.SetActiveTab(TaskbarTab.Panduan);
+        }
+
+        private void HideCaraPakaiModal()
+        {
+            if (caraPakaiModal == null) return;
+            caraPakaiModal.HideAnimated(() => SyncTaskbarForScreen(_currentScreen));
+        }
+
+        private void StartTutorialFlow()
+        {
+            if (caraPakaiModal != null && caraPakaiModal.gameObject.activeSelf)
+            {
+                caraPakaiModal.HideAnimated();
+            }
+            tutorialOverlay?.BeginTutorial();
+        }
+
+        private void HandleCardScanned(CulturalItemData scannedItem)
+        {
+            if (scannedItem == null) return;
+
+            bool newlyUnlocked = progressService != null && progressService.UnlockItem(scannedItem.id);
+            if (newlyUnlocked)
+            {
+                _pendingNotificationCount++;
+            }
+
+            RefreshAllViews();
+            OpenARResult(scannedItem, false, AppScreen.Home);
+        }
+
+        private void HandleSorotanClicked()
+        {
+            CulturalItemData highlighted = GetHighlightedItem();
+            if (highlighted != null && IsUnlocked(highlighted.id))
+            {
+                OpenARResult(highlighted, true, AppScreen.Home);
+            }
+            else
+            {
+                NavigateTo(AppScreen.CameraAR);
+            }
+        }
+
+        private void OpenARResult(CulturalItemData item, bool studioPreviewMode, AppScreen returnScreen)
+        {
+            if (item == null) return;
+            _selectedItem = item;
+            _arReturnScreen = returnScreen;
+            arResultScreen?.ShowItem(item, studioPreviewMode);
+            NavigateTo(AppScreen.ARResult);
+        }
+
+        private void ToggleDemoUnlockAll()
+        {
+            if (progressService == null) return;
+            if (progressService.UnlockedCount >= items.Count)
+            {
+                progressService.ResetAll();
+                _pendingNotificationCount = 0;
+            }
+            else
+            {
+                int before = progressService.UnlockedCount;
+                progressService.UnlockAll(items);
+                _pendingNotificationCount += Mathf.Max(0, items.Count - before);
+            }
+            RefreshAllViews();
+        }
+
+        public void NavigateTo(AppScreen screen, bool animated = true)
+        {
+            AppScreen prevScreen = _currentScreen;
             _currentScreen = screen;
 
-            if (splashScreen != null) splashScreen.gameObject.SetActive(screen == AppScreen.Splash);
-            if (homeScreen != null) homeScreen.gameObject.SetActive(screen == AppScreen.Home);
-            if (catalogScreen != null) catalogScreen.gameObject.SetActive(screen == AppScreen.Catalog);
-            if (cameraARScreen != null) cameraARScreen.gameObject.SetActive(screen == AppScreen.CameraAR);
-            if (arResultScreen != null) arResultScreen.gameObject.SetActive(screen == AppScreen.ARResult);
-            if (creditScreen != null) creditScreen.gameObject.SetActive(screen == AppScreen.Credit);
+            GameObject incoming = GetScreenRoot(screen);
+            GameObject outgoing = prevScreen != screen ? GetScreenRoot(prevScreen) : null;
 
-            if (caraPakaiModal != null) caraPakaiModal.gameObject.SetActive(false);
+            bool useAnim = animated && gameObject.activeInHierarchy && outgoing != null && incoming != null;
+            if (!useAnim)
+            {
+                SetAllScreensImmediate(screen);
+            }
+            else
+            {
+                if (_transitionCo != null)
+                {
+                    StopCoroutine(_transitionCo);
+                    SetAllScreensImmediate(prevScreen);
+                }
+                _transitionCo = StartCoroutine(TransitionScreensRoutine(outgoing, incoming, screen));
+            }
 
             bool showTaskbar = screen == AppScreen.Home || screen == AppScreen.Catalog || screen == AppScreen.Credit;
             if (taskbar != null)
             {
                 taskbar.gameObject.SetActive(showTaskbar);
-                taskbar.SetActiveTab(MapScreenToTab(screen));
+                SyncTaskbarForScreen(screen);
+                taskbar.SetNotificationCount(_pendingNotificationCount);
             }
         }
 
-        private void HandleTaskbarTab(TaskbarTab tab)
+        private void SetAllScreensImmediate(AppScreen active)
         {
-            switch (tab)
+            SetScreenImmediate(splashScreen, active == AppScreen.Splash);
+            SetScreenImmediate(homeScreen, active == AppScreen.Home);
+            SetScreenImmediate(catalogScreen, active == AppScreen.Catalog);
+            SetScreenImmediate(cameraScreen, active == AppScreen.CameraAR);
+            SetScreenImmediate(arResultScreen, active == AppScreen.ARResult);
+            SetScreenImmediate(creditScreen, active == AppScreen.Credit);
+        }
+
+        private static void SetScreenImmediate(MonoBehaviour ctrl, bool active)
+        {
+            if (ctrl == null) return;
+            ctrl.gameObject.SetActive(active);
+            CanvasGroup cg = NyawangUIAnimator.EnsureCanvasGroup(ctrl.gameObject);
+            if (cg != null)
             {
-                case TaskbarTab.Beranda:
-                    ShowScreen(AppScreen.Home);
-                    break;
-                case TaskbarTab.Koleksi:
-                    ShowScreen(AppScreen.Catalog);
-                    break;
-                case TaskbarTab.Panduan:
-                    if (caraPakaiModal != null && caraPakaiModal.gameObject.activeSelf)
-                    {
-                        CloseCaraPakaiModal();
-                    }
-                    else
-                    {
-                        OpenCaraPakaiModal();
-                    }
-                    break;
-                case TaskbarTab.Credit:
-                    ShowScreen(AppScreen.Credit);
-                    break;
+                cg.alpha = active ? 1f : 0f;
+                cg.blocksRaycasts = active;
+                cg.interactable = active;
             }
         }
 
-        private void OpenCaraPakaiModal()
+        private IEnumerator TransitionScreensRoutine(GameObject outgoing, GameObject incoming, AppScreen targetScreen)
         {
-            if (caraPakaiModal != null)
+            SetScreenIfNeither(splashScreen, outgoing, incoming);
+            SetScreenIfNeither(homeScreen, outgoing, incoming);
+            SetScreenIfNeither(catalogScreen, outgoing, incoming);
+            SetScreenIfNeither(cameraScreen, outgoing, incoming);
+            SetScreenIfNeither(arResultScreen, outgoing, incoming);
+            SetScreenIfNeither(creditScreen, outgoing, incoming);
+
+            CanvasGroup outCg = NyawangUIAnimator.EnsureCanvasGroup(outgoing);
+            CanvasGroup inCg = NyawangUIAnimator.EnsureCanvasGroup(incoming);
+            outCg.blocksRaycasts = false;
+            outCg.interactable = false;
+
+            incoming.SetActive(true);
+            inCg.alpha = 0f;
+            inCg.blocksRaycasts = true;
+            inCg.interactable = true;
+
+            float elapsed = 0f;
+            float dur = 0.18f;
+            while (elapsed < dur)
             {
-                caraPakaiModal.gameObject.SetActive(true);
+                elapsed += Time.unscaledDeltaTime;
+                float n = NyawangUIAnimator.EaseOutCubic(Mathf.Clamp01(elapsed / dur));
+                if (outCg != null) outCg.alpha = Mathf.Lerp(1f, 0f, n);
+                if (inCg != null) inCg.alpha = Mathf.Lerp(0f, 1f, n);
+                yield return null;
             }
-            if (taskbar != null)
-            {
-                taskbar.SetActiveTab(TaskbarTab.Panduan);
-            }
+
+            if (outCg != null) outCg.alpha = 0f;
+            outgoing.SetActive(false);
+            if (inCg != null) inCg.alpha = 1f;
+            SetAllScreensImmediate(targetScreen);
+            _transitionCo = null;
         }
 
-        private void CloseCaraPakaiModal()
+        private static void SetScreenIfNeither(MonoBehaviour ctrl, GameObject a, GameObject b)
         {
-            if (caraPakaiModal != null)
-            {
-                caraPakaiModal.gameObject.SetActive(false);
-            }
-            if (taskbar != null)
-            {
-                taskbar.SetActiveTab(MapScreenToTab(_currentScreen));
-            }
+            if (ctrl == null) return;
+            GameObject go = ctrl.gameObject;
+            if (go != a && go != b && go.activeSelf) go.SetActive(false);
         }
 
-        private void OpenTutorialOverlay()
+        private GameObject GetScreenRoot(AppScreen screen)
         {
-            if (tutorialOverlay != null)
+            return screen switch
             {
-                tutorialOverlay.gameObject.SetActive(true);
-            }
+                AppScreen.Splash => splashScreen != null ? splashScreen.gameObject : null,
+                AppScreen.Home => homeScreen != null ? homeScreen.gameObject : null,
+                AppScreen.Catalog => catalogScreen != null ? catalogScreen.gameObject : null,
+                AppScreen.CameraAR => cameraScreen != null ? cameraScreen.gameObject : null,
+                AppScreen.ARResult => arResultScreen != null ? arResultScreen.gameObject : null,
+                AppScreen.Credit => creditScreen != null ? creditScreen.gameObject : null,
+                _ => null
+            };
         }
 
-        private void HandleCardScanned(CulturalItemData item)
+        private void SyncTaskbarForScreen(AppScreen screen)
         {
-            if (item == null) return;
-            progressService.UnlockItem(item.id);
-            OpenResultScreen(item, fromCatalogStudio: false, startExpanded: false, returnTo: AppScreen.Home);
-        }
-
-        private void OpenResultScreen(CulturalItemData item, bool fromCatalogStudio, bool startExpanded, AppScreen returnTo)
-        {
-            if (item == null || arResultScreen == null) return;
-            _arReturnScreen = returnTo;
-            ShowScreen(AppScreen.ARResult);
-            arResultScreen.ShowItem(item, fromCatalogStudio, startExpanded);
-        }
-
-        private void HandleDemoToggleAll()
-        {
-            if (progressService == null) return;
-            if (progressService.UnlockedCount >= catalogItems.Count)
-            {
-                progressService.ResetAll();
-            }
-            else
-            {
-                progressService.UnlockAll(catalogItems);
-            }
-        }
-
-        private void RefreshProgressBoundViews()
-        {
-            if (progressService == null) return;
-
-            CulturalItemData spotlight = FindItemById(progressService.LastUnlockedId);
-            if (spotlight == null && progressService.UnlockedCount > 0)
-            {
-                for (int i = 0; i < catalogItems.Count; i++)
-                {
-                    if (progressService.IsUnlocked(catalogItems[i].id))
-                    {
-                        spotlight = catalogItems[i];
-                        break;
-                    }
-                }
-            }
-
-            if (homeScreen != null)
-            {
-                homeScreen.Refresh(progressService.UnlockedCount, catalogItems.Count, spotlight);
-            }
-            if (catalogScreen != null)
-            {
-                catalogScreen.RefreshView();
-            }
-            if (cameraARScreen != null)
-            {
-                cameraARScreen.RefreshDrawerStatus();
-            }
-            if (taskbar != null)
-            {
-                taskbar.SetBadgeCount(progressService.UnlockedCount == 0 ? 1 : 0);
-            }
-        }
-
-        private CulturalItemData FindItemById(string id)
-        {
-            if (string.IsNullOrEmpty(id)) return null;
-            for (int i = 0; i < catalogItems.Count; i++)
-            {
-                if (catalogItems[i] != null && catalogItems[i].id == id)
-                {
-                    return catalogItems[i];
-                }
-            }
-            return null;
-        }
-
-        private static TaskbarTab MapScreenToTab(AppScreen screen)
-        {
+            if (taskbar == null) return;
             switch (screen)
             {
                 case AppScreen.Home:
-                    return TaskbarTab.Beranda;
+                    taskbar.SetActiveTab(TaskbarTab.Beranda);
+                    break;
                 case AppScreen.Catalog:
-                    return TaskbarTab.Koleksi;
+                    taskbar.SetActiveTab(TaskbarTab.Koleksi);
+                    break;
                 case AppScreen.Credit:
-                    return TaskbarTab.Credit;
-                default:
-                    return TaskbarTab.None;
+                    taskbar.SetActiveTab(TaskbarTab.Credit);
+                    break;
             }
+        }
+
+        private void RefreshAllViews()
+        {
+            int unlocked = progressService != null ? progressService.UnlockedCount : 0;
+            CulturalItemData featured = GetHighlightedItem();
+            Sprite featuredSprite = featured != null ? (IsUnlocked(featured.id) ? featured.unlockedSprite : featured.lockedSprite) : null;
+
+            homeScreen?.Refresh(unlocked, items.Count, featured, featuredSprite);
+            catalogScreen?.Refresh();
+            cameraScreen?.SetCatalogItems(items, IsUnlocked);
+            taskbar?.SetNotificationCount(_pendingNotificationCount);
+        }
+
+        private CulturalItemData GetHighlightedItem()
+        {
+            if (_selectedItem != null && IsUnlocked(_selectedItem.id)) return _selectedItem;
+            if (progressService != null && !string.IsNullOrEmpty(progressService.LastUnlockedId))
+            {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (items[i].id == progressService.LastUnlockedId && IsUnlocked(items[i].id))
+                        return items[i];
+                }
+            }
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (IsUnlocked(items[i].id)) return items[i];
+            }
+            return items.Count > 0 ? items[0] : null;
+        }
+
+        private bool IsUnlocked(string id)
+        {
+            return progressService != null && progressService.IsUnlocked(id);
         }
     }
 }

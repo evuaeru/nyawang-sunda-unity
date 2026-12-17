@@ -1,43 +1,36 @@
 using System;
 using NyawangSunda.Data;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace NyawangSunda.UI
 {
-    public class CatalogItemCardView : MonoBehaviour
+    public sealed class CatalogItemCardView : MonoBehaviour
     {
-        [SerializeField] private Button cardButton;
+        [SerializeField] private Button button;
         [SerializeField] private Image cardImage;
-        [SerializeField] private GameObject statusPillRoot;
-        [SerializeField] private TMP_Text statusPillText;
 
         private CulturalItemData _item;
-        private bool _isUnlocked;
-        private Action<CulturalItemData, bool> _onClicked;
+        private Action<CulturalItemData> _onClick;
 
-        public void Configure(Button btn, Image img, GameObject pillRoot, TMP_Text pillTxt)
+        public void Configure(Button btn, Image img)
         {
-            cardButton = btn;
+            button = btn;
             cardImage = img;
-            statusPillRoot = pillRoot;
-            statusPillText = pillTxt;
         }
 
         private void Awake()
         {
-            if (cardButton != null)
+            if (button != null)
             {
-                cardButton.onClick.AddListener(() => _onClicked?.Invoke(_item, _isUnlocked));
+                button.onClick.AddListener(HandleClick);
             }
         }
 
-        public void Bind(CulturalItemData item, bool isUnlocked, Action<CulturalItemData, bool> onClicked)
+        public void Bind(CulturalItemData item, bool isUnlocked, Action<CulturalItemData> onClick)
         {
             _item = item;
-            _isUnlocked = isUnlocked;
-            _onClicked = onClicked;
+            _onClick = onClick;
 
             if (item == null)
             {
@@ -49,20 +42,18 @@ namespace NyawangSunda.UI
             if (cardImage != null)
             {
                 Sprite target = isUnlocked ? item.unlockedSprite : item.lockedSprite;
-                if (target != null)
-                {
-                    cardImage.sprite = target;
-                    cardImage.preserveAspect = true;
-                }
+                cardImage.sprite = target != null ? target : item.lockedSprite;
+                cardImage.color = Color.white;
+                cardImage.preserveAspect = true;
+                cardImage.enabled = cardImage.sprite != null;
             }
+        }
 
-            if (statusPillRoot != null)
+        private void HandleClick()
+        {
+            if (_item != null)
             {
-                statusPillRoot.SetActive(false);
-            }
-            if (statusPillText != null)
-            {
-                statusPillText.text = isUnlocked ? item.title : "Terkunci";
+                _onClick?.Invoke(_item);
             }
         }
     }

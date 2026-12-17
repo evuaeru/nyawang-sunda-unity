@@ -8,202 +8,357 @@ using UnityEngine.UI;
 
 namespace NyawangSunda.UI
 {
-    public class CatalogScreenController : MonoBehaviour
+    public sealed class CatalogScreenController : MonoBehaviour
     {
-        [Header("Navigation")]
-        [SerializeField] private Button btnBack;
+        [Header("Header Controls")]
+        [SerializeField] private Button backButton;
         [SerializeField] private TMP_Text progressText;
+        [SerializeField] private Button demoToggleButton;
+        [SerializeField] private TMP_Text demoToggleText;
 
-        [Header("Category Tabs")]
-        [SerializeField] private Button btnTabSenjata;
-        [SerializeField] private Button btnTabBatik;
-        [SerializeField] private Button btnTabRumah;
-        [SerializeField] private Image imgTabSenjata;
-        [SerializeField] private Image imgTabBatik;
-        [SerializeField] private Image imgTabRumah;
-        [SerializeField] private Sprite sprTabSenjataDefault;
-        [SerializeField] private Sprite sprTabSenjataActive;
-        [SerializeField] private Sprite sprTabBatikDefault;
-        [SerializeField] private Sprite sprTabBatikActive;
-        [SerializeField] private Sprite sprTabRumahDefault;
-        [SerializeField] private Sprite sprTabRumahActive;
+        [Header("Native Pill Tabs (Frame 5)")]
+        [SerializeField] private Button senjataTabButton;
+        [SerializeField] private Image senjataTabBg;
+        [SerializeField] private TMP_Text senjataTabLabel;
+        [SerializeField] private Image senjataBadgeBg;
+        [SerializeField] private TMP_Text senjataBadgeText;
 
-        [Header("Grid Cards")]
+        [SerializeField] private Button batikTabButton;
+        [SerializeField] private Image batikTabBg;
+        [SerializeField] private TMP_Text batikTabLabel;
+        [SerializeField] private Image batikBadgeBg;
+        [SerializeField] private TMP_Text batikBadgeText;
+
+        [SerializeField] private Button rumahTabButton;
+        [SerializeField] private Image rumahTabBg;
+        [SerializeField] private TMP_Text rumahTabLabel;
+        [SerializeField] private Image rumahBadgeBg;
+        [SerializeField] private TMP_Text rumahBadgeText;
+
+        [Header("Legacy Sprite Tabs (Fallback)")]
+        [SerializeField] private Image senjataTabImage;
+        [SerializeField] private Image batikTabImage;
+        [SerializeField] private Image rumahTabImage;
+        [SerializeField] private Sprite senjataDefaultSprite;
+        [SerializeField] private Sprite senjataActiveSprite;
+        [SerializeField] private Sprite batikDefaultSprite;
+        [SerializeField] private Sprite batikActiveSprite;
+        [SerializeField] private Sprite rumahDefaultSprite;
+        [SerializeField] private Sprite rumahActiveSprite;
+
+        [Header("Cards & Grid")]
         [SerializeField] private CatalogItemCardView[] cardSlots;
         [SerializeField] private ScrollRect scrollRect;
 
-        [Header("Locked Toast Prompt")]
+        [Header("Locked Toast")]
         [SerializeField] private GameObject lockedToastRoot;
         [SerializeField] private TMP_Text lockedToastText;
-        [SerializeField] private Button btnToastScan;
+        [SerializeField] private Button lockedToastScanButton;
 
-        [Header("Demo Utility")]
-        [SerializeField] private Button btnDemoToggleAll;
-        [SerializeField] private TMP_Text btnDemoLabel;
+        private static readonly Color ActivePillBg = new Color32(0xA4, 0x42, 0x2A, 0xFF);
+        private static readonly Color DefaultPillBg = new Color32(0xF5, 0xEB, 0xE1, 0xFF);
+        private static readonly Color ActiveTextCol = Color.white;
+        private static readonly Color DefaultTextCol = new Color32(0x27, 0x27, 0x27, 0xFF);
+        private static readonly Color ActiveBadgeBgCol = new Color(1f, 1f, 1f, 0.25f);
+        private static readonly Color DefaultBadgeBgCol = new Color32(0xDD, 0xCB, 0xB8, 0xFF);
+        private static readonly Color DefaultBadgeTxtCol = new Color32(0x2D, 0x2D, 0x2D, 0xFF);
 
-        private readonly List<CulturalItemData> _allItems = new List<CulturalItemData>();
+        private readonly List<CulturalItemData> _items = new List<CulturalItemData>();
         private CulturalCategory _activeCategory = CulturalCategory.Senjata;
-        private Func<string, bool> _isUnlockedCheck;
-        private Coroutine _toastCoroutine;
+        private Func<string, bool> _isUnlockedLookup;
+        private Coroutine _toastCo;
+        private Coroutine _scrollCo;
+        private Coroutine _entranceCo;
+
+        public CulturalCategory ActiveCategory => _activeCategory;
 
         public event Action OnBackRequested;
-        public event Action OnScanRequested;
-        public event Action<CulturalItemData> OnUnlockedItemClicked;
-        public event Action OnDemoToggleAllRequested;
+        public event Action<CulturalItemData> OnUnlockedItemSelected;
+        public event Action OnScanFromLockedToastRequested;
+        public event Action OnDemoToggleRequested;
 
         public void Configure(
             Button backBtn,
-            TMP_Text progressLbl,
-            Button senjataBtn, Image senjataImg, Sprite senjataDef, Sprite senjataAct,
-            Button batikBtn, Image batikImg, Sprite batikDef, Sprite batikAct,
-            Button rumahBtn, Image rumahImg, Sprite rumahDef, Sprite rumahAct,
-            CatalogItemCardView[] slots,
-            ScrollRect gridScroll,
+            TMP_Text progressTxt,
+            Button senBtn, Image senImg, Sprite senDef, Sprite senAct,
+            Button batBtn, Image batImg, Sprite batDef, Sprite batAct,
+            Button rumBtn, Image rumImg, Sprite rumDef, Sprite rumAct,
+            CatalogItemCardView[] cards,
+            ScrollRect scroll,
             GameObject toastRoot, TMP_Text toastTxt, Button toastScanBtn,
-            Button demoBtn, TMP_Text demoLbl)
+            Button demoBtn, TMP_Text demoTxt)
         {
-            btnBack = backBtn;
-            progressText = progressLbl;
-
-            btnTabSenjata = senjataBtn;
-            imgTabSenjata = senjataImg;
-            sprTabSenjataDefault = senjataDef;
-            sprTabSenjataActive = senjataAct;
-
-            btnTabBatik = batikBtn;
-            imgTabBatik = batikImg;
-            sprTabBatikDefault = batikDef;
-            sprTabBatikActive = batikAct;
-
-            btnTabRumah = rumahBtn;
-            imgTabRumah = rumahImg;
-            sprTabRumahDefault = rumahDef;
-            sprTabRumahActive = rumahAct;
-
-            cardSlots = slots;
-            scrollRect = gridScroll;
+            backButton = backBtn;
+            progressText = progressTxt;
+            senjataTabButton = senBtn; senjataTabImage = senImg; senjataDefaultSprite = senDef; senjataActiveSprite = senAct;
+            batikTabButton = batBtn; batikTabImage = batImg; batikDefaultSprite = batDef; batikActiveSprite = batAct;
+            rumahTabButton = rumBtn; rumahTabImage = rumImg; rumahDefaultSprite = rumDef; rumahActiveSprite = rumAct;
+            cardSlots = cards;
+            scrollRect = scroll;
             lockedToastRoot = toastRoot;
             lockedToastText = toastTxt;
-            btnToastScan = toastScanBtn;
-            btnDemoToggleAll = demoBtn;
-            btnDemoLabel = demoLbl;
+            lockedToastScanButton = toastScanBtn;
+            demoToggleButton = demoBtn;
+            demoToggleText = demoTxt;
+        }
+
+        public void ConfigureNativeTabs(
+            Image senBg, TMP_Text senLbl, Image senBdgBg, TMP_Text senBdgTxt,
+            Image batBg, TMP_Text batLbl, Image batBdgBg, TMP_Text batBdgTxt,
+            Image rumBg, TMP_Text rumLbl, Image rumBdgBg, TMP_Text rumBdgTxt)
+        {
+            senjataTabBg = senBg; senjataTabLabel = senLbl; senjataBadgeBg = senBdgBg; senjataBadgeText = senBdgTxt;
+            batikTabBg = batBg; batikTabLabel = batLbl; batikBadgeBg = batBdgBg; batikBadgeText = batBdgTxt;
+            rumahTabBg = rumBg; rumahTabLabel = rumLbl; rumahBadgeBg = rumBdgBg; rumahBadgeText = rumBdgTxt;
         }
 
         private void Awake()
         {
-            if (btnBack != null) btnBack.onClick.AddListener(() => OnBackRequested?.Invoke());
-            if (btnTabSenjata != null) btnTabSenjata.onClick.AddListener(() => SelectCategory(CulturalCategory.Senjata));
-            if (btnTabBatik != null) btnTabBatik.onClick.AddListener(() => SelectCategory(CulturalCategory.Batik));
-            if (btnTabRumah != null) btnTabRumah.onClick.AddListener(() => SelectCategory(CulturalCategory.RumahAdat));
-            if (btnToastScan != null) btnToastScan.onClick.AddListener(() => OnScanRequested?.Invoke());
-            if (btnDemoToggleAll != null) btnDemoToggleAll.onClick.AddListener(() => OnDemoToggleAllRequested?.Invoke());
+            if (backButton != null) backButton.onClick.AddListener(() => OnBackRequested?.Invoke());
+            if (senjataTabButton != null) senjataTabButton.onClick.AddListener(() => SelectCategory(CulturalCategory.Senjata, true));
+            if (batikTabButton != null) batikTabButton.onClick.AddListener(() => SelectCategory(CulturalCategory.Batik, true));
+            if (rumahTabButton != null) rumahTabButton.onClick.AddListener(() => SelectCategory(CulturalCategory.RumahAdat, true));
+            if (lockedToastScanButton != null) lockedToastScanButton.onClick.AddListener(() => OnScanFromLockedToastRequested?.Invoke());
+            if (demoToggleButton != null) demoToggleButton.onClick.AddListener(() => OnDemoToggleRequested?.Invoke());
+            if (scrollRect != null) scrollRect.onValueChanged.AddListener(HandleScrollSpy);
+        }
+
+        private void OnEnable()
+        {
+            if (lockedToastRoot != null) lockedToastRoot.SetActive(false);
+            if (_entranceCo != null) StopCoroutine(_entranceCo);
+            _entranceCo = StartCoroutine(PlayCardsEntrance());
         }
 
         private void OnDisable()
         {
+            if (_toastCo != null) StopCoroutine(_toastCo);
+            if (_scrollCo != null) StopCoroutine(_scrollCo);
+            if (_entranceCo != null) StopCoroutine(_entranceCo);
             if (lockedToastRoot != null) lockedToastRoot.SetActive(false);
         }
 
-        public void Initialize(IReadOnlyList<CulturalItemData> items, Func<string, bool> isUnlockedCheck)
+        public void SetData(List<CulturalItemData> items, Func<string, bool> unlockedLookup)
         {
-            _allItems.Clear();
-            if (items != null) _allItems.AddRange(items);
-            _isUnlockedCheck = isUnlockedCheck;
-            RefreshView();
+            _items.Clear();
+            if (items != null) _items.AddRange(items);
+            _isUnlockedLookup = unlockedLookup;
+            Refresh();
         }
 
         public void SelectCategory(CulturalCategory category)
         {
-            _activeCategory = category;
-            if (scrollRect != null)
-            {
-                scrollRect.verticalNormalizedPosition = 1f;
-            }
-            RefreshView();
+            SelectCategory(category, false);
         }
 
-        public void RefreshView()
+        public void SelectCategory(CulturalCategory category, bool smoothScroll)
         {
-            UpdateTabVisual(imgTabSenjata, sprTabSenjataDefault, sprTabSenjataActive, _activeCategory == CulturalCategory.Senjata);
-            UpdateTabVisual(imgTabBatik, sprTabBatikDefault, sprTabBatikActive, _activeCategory == CulturalCategory.Batik);
-            UpdateTabVisual(imgTabRumah, sprTabRumahDefault, sprTabRumahActive, _activeCategory == CulturalCategory.RumahAdat);
+            _activeCategory = category;
+            UpdateTabVisuals();
 
-            int unlockedTotal = 0;
-            List<CulturalItemData> filtered = new List<CulturalItemData>(4);
-            for (int i = 0; i < _allItems.Count; i++)
+            if (scrollRect != null && cardSlots != null && cardSlots.Length >= 12)
             {
-                CulturalItemData item = _allItems[i];
-                bool unlocked = _isUnlockedCheck != null && _isUnlockedCheck(item.id);
-                if (unlocked) unlockedTotal++;
-                if (item.category == _activeCategory)
+                float targetY = category switch
                 {
-                    filtered.Add(item);
-                }
-            }
+                    CulturalCategory.Senjata => 1f,
+                    CulturalCategory.Batik => 0.48f,
+                    CulturalCategory.RumahAdat => 0f,
+                    _ => 1f
+                };
 
-            if (progressText != null)
-            {
-                progressText.text = $"{unlockedTotal}/{_allItems.Count} Kartu Terkoleksi";
-            }
-
-            if (btnDemoLabel != null)
-            {
-                btnDemoLabel.text = unlockedTotal >= _allItems.Count && _allItems.Count > 0 ? "Reset" : "Buka Demo";
-            }
-
-            if (cardSlots == null) return;
-            for (int i = 0; i < cardSlots.Length; i++)
-            {
-                if (cardSlots[i] == null) continue;
-                if (i < filtered.Count)
+                if (smoothScroll && gameObject.activeInHierarchy)
                 {
-                    CulturalItemData item = filtered[i];
-                    bool unlocked = _isUnlockedCheck != null && _isUnlockedCheck(item.id);
-                    cardSlots[i].Bind(item, unlocked, HandleCardClicked);
+                    if (_scrollCo != null) StopCoroutine(_scrollCo);
+                    _scrollCo = StartCoroutine(SmoothScrollRoutine(targetY));
                 }
                 else
                 {
-                    cardSlots[i].Bind(null, false, null);
+                    scrollRect.verticalNormalizedPosition = targetY;
+                }
+            }
+            else
+            {
+                Refresh();
+                if (scrollRect != null) scrollRect.verticalNormalizedPosition = 1f;
+            }
+        }
+
+        private void HandleScrollSpy(Vector2 pos)
+        {
+            if (_scrollCo != null || cardSlots == null || cardSlots.Length < 12) return;
+
+            CulturalCategory inferred = pos.y > 0.72f
+                ? CulturalCategory.Senjata
+                : (pos.y > 0.25f ? CulturalCategory.Batik : CulturalCategory.RumahAdat);
+
+            if (inferred != _activeCategory)
+            {
+                _activeCategory = inferred;
+                UpdateTabVisuals();
+            }
+        }
+
+        private IEnumerator SmoothScrollRoutine(float targetY)
+        {
+            float startY = scrollRect.verticalNormalizedPosition;
+            float elapsed = 0f;
+            float dur = 0.24f;
+            while (elapsed < dur)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float n = NyawangUIAnimator.EaseOutCubic(Mathf.Clamp01(elapsed / dur));
+                scrollRect.verticalNormalizedPosition = Mathf.Lerp(startY, targetY, n);
+                yield return null;
+            }
+            scrollRect.verticalNormalizedPosition = targetY;
+            _scrollCo = null;
+        }
+
+        private IEnumerator PlayCardsEntrance()
+        {
+            if (cardSlots == null) yield break;
+            int count = Mathf.Min(cardSlots.Length, 6);
+            for (int i = 0; i < count; i++)
+            {
+                if (cardSlots[i] == null || !cardSlots[i].gameObject.activeInHierarchy) continue;
+                RectTransform rt = cardSlots[i].GetComponent<RectTransform>();
+                CanvasGroup cg = NyawangUIAnimator.EnsureCanvasGroup(cardSlots[i].gameObject);
+                StartCoroutine(NyawangUIAnimator.AnimateScaleFade(rt, cg, 0.93f, 1f, 0.35f, 1f, 0.24f, i * 0.03f, true));
+            }
+            yield break;
+        }
+
+        public void Refresh()
+        {
+            int unlockedTotal = 0;
+            int senCount = 0, batCount = 0, rumCount = 0;
+            for (int i = 0; i < _items.Count; i++)
+            {
+                if (_items[i].category == CulturalCategory.Senjata) senCount++;
+                else if (_items[i].category == CulturalCategory.Batik) batCount++;
+                else if (_items[i].category == CulturalCategory.RumahAdat) rumCount++;
+
+                if (_isUnlockedLookup != null && _isUnlockedLookup(_items[i].id))
+                {
+                    unlockedTotal++;
+                }
+            }
+
+            if (senjataBadgeText != null) senjataBadgeText.text = senCount.ToString();
+            if (batikBadgeText != null) batikBadgeText.text = batCount.ToString();
+            if (rumahBadgeText != null) rumahBadgeText.text = rumCount.ToString();
+
+            if (progressText != null)
+            {
+                progressText.text = $"{unlockedTotal}/{_items.Count} Kartu Terkoleksi";
+            }
+
+            if (demoToggleText != null)
+            {
+                demoToggleText.text = unlockedTotal >= _items.Count ? "Reset Demo" : "Buka Semua";
+            }
+
+            UpdateTabVisuals();
+
+            List<CulturalItemData> display = new List<CulturalItemData>(_items.Count);
+            if (cardSlots != null && cardSlots.Length >= 12)
+            {
+                AppendByCategory(display, CulturalCategory.Senjata);
+                AppendByCategory(display, CulturalCategory.Batik);
+                AppendByCategory(display, CulturalCategory.RumahAdat);
+            }
+            else
+            {
+                AppendByCategory(display, _activeCategory);
+            }
+
+            if (cardSlots != null)
+            {
+                for (int i = 0; i < cardSlots.Length; i++)
+                {
+                    if (cardSlots[i] == null) continue;
+                    CulturalItemData item = i < display.Count ? display[i] : null;
+                    bool unlocked = item != null && _isUnlockedLookup != null && _isUnlockedLookup(item.id);
+                    cardSlots[i].Bind(item, unlocked, HandleCardClicked);
                 }
             }
         }
 
-        private void HandleCardClicked(CulturalItemData item, bool isUnlocked)
+        private void AppendByCategory(List<CulturalItemData> target, CulturalCategory category)
         {
-            if (item == null) return;
-
-            if (isUnlocked)
+            for (int i = 0; i < _items.Count; i++)
             {
-                if (lockedToastRoot != null) lockedToastRoot.SetActive(false);
-                OnUnlockedItemClicked?.Invoke(item);
-            }
-            else
-            {
-                ShowLockedToast($"\"{item.title}\" masih terkunci. Scan kartu fisik di Kamera AR untuk membukanya!");
+                if (_items[i].category == category)
+                {
+                    target.Add(_items[i]);
+                }
             }
         }
 
-        private void ShowLockedToast(string message)
+        private void UpdateTabVisuals()
+        {
+            ApplyNativeTabVisual(senjataTabBg, senjataTabLabel, senjataBadgeBg, senjataBadgeText, _activeCategory == CulturalCategory.Senjata);
+            ApplyNativeTabVisual(batikTabBg, batikTabLabel, batikBadgeBg, batikBadgeText, _activeCategory == CulturalCategory.Batik);
+            ApplyNativeTabVisual(rumahTabBg, rumahTabLabel, rumahBadgeBg, rumahBadgeText, _activeCategory == CulturalCategory.RumahAdat);
+
+            if (senjataTabImage != null && senjataActiveSprite != null && senjataDefaultSprite != null)
+                senjataTabImage.sprite = _activeCategory == CulturalCategory.Senjata ? senjataActiveSprite : senjataDefaultSprite;
+            if (batikTabImage != null && batikActiveSprite != null && batikDefaultSprite != null)
+                batikTabImage.sprite = _activeCategory == CulturalCategory.Batik ? batikActiveSprite : batikDefaultSprite;
+            if (rumahTabImage != null && rumahActiveSprite != null && rumahDefaultSprite != null)
+                rumahTabImage.sprite = _activeCategory == CulturalCategory.RumahAdat ? rumahActiveSprite : rumahDefaultSprite;
+        }
+
+        private static void ApplyNativeTabVisual(Image bg, TMP_Text label, Image badgeBg, TMP_Text badgeTxt, bool active)
+        {
+            if (bg != null) bg.color = active ? ActivePillBg : DefaultPillBg;
+            if (label != null) label.color = active ? ActiveTextCol : DefaultTextCol;
+            if (badgeBg != null) badgeBg.color = active ? ActiveBadgeBgCol : DefaultBadgeBgCol;
+            if (badgeTxt != null) badgeTxt.color = active ? ActiveTextCol : DefaultBadgeTxtCol;
+        }
+
+        private void HandleCardClicked(CulturalItemData item)
+        {
+            if (item == null) return;
+            bool unlocked = _isUnlockedLookup != null && _isUnlockedLookup(item.id);
+            if (unlocked)
+            {
+                OnUnlockedItemSelected?.Invoke(item);
+            }
+            else
+            {
+                ShowLockedToast($"Kartu '{item.title}' belum dibuka. Scan kartu fisik terlebih dahulu!");
+            }
+        }
+
+        public void ShowLockedToast(string message)
         {
             if (lockedToastRoot == null) return;
             if (lockedToastText != null) lockedToastText.text = message;
             lockedToastRoot.SetActive(true);
-            if (_toastCoroutine != null) StopCoroutine(_toastCoroutine);
-            _toastCoroutine = StartCoroutine(HideToastAfterDelay(3.5f));
+            if (_toastCo != null) StopCoroutine(_toastCo);
+            _toastCo = StartCoroutine(AnimateToastRoutine());
         }
 
-        private IEnumerator HideToastAfterDelay(float seconds)
+        private IEnumerator AnimateToastRoutine()
         {
-            yield return new WaitForSeconds(seconds);
-            if (lockedToastRoot != null) lockedToastRoot.SetActive(false);
-            _toastCoroutine = null;
-        }
+            RectTransform rt = lockedToastRoot.GetComponent<RectTransform>();
+            CanvasGroup cg = NyawangUIAnimator.EnsureCanvasGroup(lockedToastRoot);
+            Vector2 hiddenPos = new Vector2(0f, 68f);
+            Vector2 shownPos = new Vector2(0f, 92f);
 
-        private static void UpdateTabVisual(Image tabImage, Sprite defSprite, Sprite actSprite, bool active)
-        {
-            if (tabImage == null) return;
-            Sprite target = active ? actSprite : defSprite;
-            if (target != null) tabImage.sprite = target;
+            yield return NyawangUIAnimator.AnimateFadeSlide(rt, cg, 0f, 1f, hiddenPos, shownPos, 0.22f, 0f, true);
+
+            float wait = 0f;
+            while (wait < 2.2f)
+            {
+                wait += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            yield return NyawangUIAnimator.AnimateFadeSlide(rt, cg, 1f, 0f, shownPos, hiddenPos, 0.18f);
+            lockedToastRoot.SetActive(false);
+            _toastCo = null;
         }
     }
 }

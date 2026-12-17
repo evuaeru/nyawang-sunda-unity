@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using NyawangSunda.Data;
 using TMPro;
 using UnityEngine;
@@ -7,51 +8,55 @@ using UnityEngine.UI;
 
 namespace NyawangSunda.UI
 {
-    public class ARResultController : MonoBehaviour, IDragHandler, IPointerDownHandler
+    public sealed class ARResultController : MonoBehaviour
     {
-        [Header("Backdrop & Header")]
-        [SerializeField] private GameObject arDarkBackdrop;
-        [SerializeField] private GameObject studioCreamBackdrop;
-        [SerializeField] private Button btnBack;
+        public const float CollapsedSheetHeight = 72f;
+        public const float ExpandedSheetHeight = 704f;
+
+        [Header("Backdrops & Header")]
+        [SerializeField] private GameObject darkARBackdrop;
+        [SerializeField] private GameObject creamStudioBackdrop;
+        [SerializeField] private Button backButton;
         [SerializeField] private TMP_Text categoryText;
         [SerializeField] private TMP_Text titleText;
-        [SerializeField] private TMP_Text stageModeBadgeText;
+        [SerializeField] private TMP_Text modeBadgeText;
 
         [Header("3D Preview Stage")]
-        [SerializeField] private RawImage stageRenderTarget;
+        [SerializeField] private RawImage stageRawImage;
         [SerializeField] private Transform modelSpinRoot;
         [SerializeField] private GameObject senjataPlaceholder;
         [SerializeField] private GameObject batikPlaceholder;
         [SerializeField] private GameObject rumahPlaceholder;
-        [SerializeField] private Button btnResetRotation;
-        [SerializeField] private Button btnToggleAutoRotate;
-        [SerializeField] private TMP_Text autoRotateLabel;
-        [SerializeField] private GameObject rotateHintBar;
+        [SerializeField] private Button resetRotationButton;
+        [SerializeField] private Button autoRotateToggleButton;
+        [SerializeField] private TMP_Text autoRotateButtonText;
+        [SerializeField] private GameObject rotateHintOverlay;
 
-        [Header("Collapsible Bottom Sheet")]
+        [Header("Bottom Sheet")]
         [SerializeField] private RectTransform bottomSheetRect;
-        [SerializeField] private Button btnToggleSheet;
-        [SerializeField] private RectTransform arrowTransform;
-        [SerializeField] private TMP_Text sheetItemTitle;
-        [SerializeField] private TMP_Text sheetToggleHint;
-        [SerializeField] private TMP_Text definisiText;
-        [SerializeField] private TMP_Text ciriKhasText;
-        [SerializeField] private TMP_Text sejarahText;
-        [SerializeField] private ScrollRect sheetScrollRect;
-
-        private const float CollapsedHeight = 74f;
-        private const float ExpandedHeight = 704f;
+        [SerializeField] private Button sheetHeaderToggleButton;
+        [SerializeField] private RectTransform arrowIconRect;
+        [SerializeField] private TMP_Text sheetTitleText;
+        [SerializeField] private TMP_Text sheetToggleHintText;
+        [SerializeField] private TMP_Text definisiBodyText;
+        [SerializeField] private TMP_Text ciriKhasBodyText;
+        [SerializeField] private TMP_Text sejarahBodyText;
+        [SerializeField] private ScrollRect infoScrollRect;
 
         private bool _isExpanded;
-        private bool _autoRotate = true;
-        private float _currentSheetHeight = CollapsedHeight;
-        private float _targetYaw = 20f;
-        private float _targetPitch = -8f;
+        private bool _isAutoRotating = true;
+        private bool _userHasRotated;
+        private bool _isDraggingSheet;
+        private float _dragStartY;
+        private float _dragStartHeight;
+        private float _targetSheetHeight = CollapsedSheetHeight;
+        private float _currentSheetHeight = CollapsedSheetHeight;
+        private float _yawAngle;
+        private float _pitchAngle = 8f;
+        private float _targetArrowZ;
+        private Coroutine _popInCo;
 
-        private static readonly Color DarkTitleColor = Color.white;
-        private static readonly Color StudioTitleColor = new Color32(0x5B, 0x24, 0x17, 0xFF);
-        private static readonly Color CategoryGoldColor = new Color32(0xCD, 0xA9, 0x35, 0xFF);
-        private static readonly Color CategoryStudioColor = new Color32(0xA4, 0x42, 0x2A, 0xFF);
+        public bool IsSheetExpanded => _isExpanded;
 
         public event Action OnBackRequested;
 
@@ -60,193 +65,352 @@ namespace NyawangSunda.UI
             GameObject creamBg,
             Button backBtn,
             TMP_Text catTxt,
-            TMP_Text ttlTxt,
-            TMP_Text modeBadgeTxt,
-            RawImage stageRaw,
+            TMP_Text titleTxt,
+            TMP_Text badgeTxt,
+            RawImage stageImg,
             Transform spinRoot,
-            GameObject senjataModel,
-            GameObject batikModel,
-            GameObject rumahModel,
+            GameObject senjataGo,
+            GameObject batikGo,
+            GameObject rumahGo,
             Button resetBtn,
-            Button autoBtn,
-            TMP_Text autoLbl,
+            Button autoRotBtn,
+            TMP_Text autoRotTxt,
             GameObject hintBar,
             RectTransform sheetRt,
-            Button toggleSheetBtn,
+            Button sheetToggleBtn,
             RectTransform arrowRt,
-            TMP_Text sheetTitleTxt,
+            TMP_Text sheetTtlTxt,
             TMP_Text toggleHintTxt,
             TMP_Text defTxt,
             TMP_Text ciriTxt,
             TMP_Text sejTxt,
-            ScrollRect scroll)
+            ScrollRect infoScroll)
         {
-            arDarkBackdrop = darkBg;
-            studioCreamBackdrop = creamBg;
-            btnBack = backBtn;
+            darkARBackdrop = darkBg;
+            creamStudioBackdrop = creamBg;
+            backButton = backBtn;
             categoryText = catTxt;
-            titleText = ttlTxt;
-            stageModeBadgeText = modeBadgeTxt;
-
-            stageRenderTarget = stageRaw;
+            titleText = titleTxt;
+            modeBadgeText = badgeTxt;
+            stageRawImage = stageImg;
             modelSpinRoot = spinRoot;
-            senjataPlaceholder = senjataModel;
-            batikPlaceholder = batikModel;
-            rumahPlaceholder = rumahModel;
-            btnResetRotation = resetBtn;
-            btnToggleAutoRotate = autoBtn;
-            autoRotateLabel = autoLbl;
-            rotateHintBar = hintBar;
-
+            senjataPlaceholder = senjataGo;
+            batikPlaceholder = batikGo;
+            rumahPlaceholder = rumahGo;
+            resetRotationButton = resetBtn;
+            autoRotateToggleButton = autoRotBtn;
+            autoRotateButtonText = autoRotTxt;
+            rotateHintOverlay = hintBar;
             bottomSheetRect = sheetRt;
-            btnToggleSheet = toggleSheetBtn;
-            arrowTransform = arrowRt;
-            sheetItemTitle = sheetTitleTxt;
-            sheetToggleHint = toggleHintTxt;
-            definisiText = defTxt;
-            ciriKhasText = ciriTxt;
-            sejarahText = sejTxt;
-            sheetScrollRect = scroll;
+            sheetHeaderToggleButton = sheetToggleBtn;
+            arrowIconRect = arrowRt;
+            sheetTitleText = sheetTtlTxt;
+            sheetToggleHintText = toggleHintTxt;
+            definisiBodyText = defTxt;
+            ciriKhasBodyText = ciriTxt;
+            sejarahBodyText = sejTxt;
+            infoScrollRect = infoScroll;
         }
 
         private void Awake()
         {
-            if (btnBack != null) btnBack.onClick.AddListener(() => OnBackRequested?.Invoke());
-            if (btnToggleSheet != null) btnToggleSheet.onClick.AddListener(ToggleBottomSheet);
-            if (btnResetRotation != null) btnResetRotation.onClick.AddListener(Reset3DRotation);
-            if (btnToggleAutoRotate != null) btnToggleAutoRotate.onClick.AddListener(ToggleAutoRotate);
+            if (backButton != null) backButton.onClick.AddListener(() => OnBackRequested?.Invoke());
+            if (sheetHeaderToggleButton != null)
+            {
+                sheetHeaderToggleButton.onClick.AddListener(HandleHeaderTap);
+                ARSheetDragHandler sheetDrag = sheetHeaderToggleButton.gameObject.GetComponent<ARSheetDragHandler>();
+                if (sheetDrag == null) sheetDrag = sheetHeaderToggleButton.gameObject.AddComponent<ARSheetDragHandler>();
+                sheetDrag.OnDragBegin += HandleSheetDragBegin;
+                sheetDrag.OnDragging += HandleSheetDragging;
+                sheetDrag.OnDragEnd += HandleSheetDragEnd;
+            }
+            if (resetRotationButton != null) resetRotationButton.onClick.AddListener(ResetRotation);
+            if (autoRotateToggleButton != null) autoRotateToggleButton.onClick.AddListener(ToggleAutoRotate);
+
+            if (stageRawImage != null)
+            {
+                ARStageDragHandler drag = stageRawImage.GetComponent<ARStageDragHandler>();
+                if (drag == null) drag = stageRawImage.gameObject.AddComponent<ARStageDragHandler>();
+                drag.OnDragged += HandleStageDragged;
+                drag.OnDoubleTapped += ResetRotation;
+            }
         }
 
-        private void Update()
+        private void OnDisable()
         {
-            if (bottomSheetRect != null)
-            {
-                float targetHeight = _isExpanded ? ExpandedHeight : CollapsedHeight;
-                if (!Mathf.Approximately(_currentSheetHeight, targetHeight))
-                {
-                    _currentSheetHeight = Mathf.Lerp(_currentSheetHeight, targetHeight, Time.unscaledDeltaTime * 10f);
-                    if (Mathf.Abs(_currentSheetHeight - targetHeight) < 0.5f)
-                    {
-                        _currentSheetHeight = targetHeight;
-                    }
-                    bottomSheetRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, _currentSheetHeight);
-                }
-            }
-
-            if (modelSpinRoot != null)
-            {
-                if (_autoRotate)
-                {
-                    _targetYaw += Time.unscaledDeltaTime * 24f;
-                }
-                modelSpinRoot.localRotation = Quaternion.Euler(_targetPitch, _targetYaw, 0f);
-            }
+            if (_popInCo != null) StopCoroutine(_popInCo);
         }
 
-        public void ShowItem(CulturalItemData item, bool fromCatalogStudio, bool startExpanded)
+        public void ShowItem(CulturalItemData item, bool studioPreviewMode)
         {
             if (item == null) return;
 
-            if (arDarkBackdrop != null) arDarkBackdrop.SetActive(!fromCatalogStudio);
-            if (studioCreamBackdrop != null) studioCreamBackdrop.SetActive(fromCatalogStudio);
+            if (darkARBackdrop != null) darkARBackdrop.SetActive(!studioPreviewMode);
+            if (creamStudioBackdrop != null) creamStudioBackdrop.SetActive(studioPreviewMode);
 
             if (categoryText != null)
             {
-                categoryText.text = item.categoryLabel;
-                categoryText.color = fromCatalogStudio ? CategoryStudioColor : CategoryGoldColor;
+                categoryText.text = CulturalDatabase.GetCategoryLabel(item.category);
+                categoryText.color = studioPreviewMode ? new Color32(0xA4, 0x42, 0x2A, 0xFF) : new Color32(0xCD, 0xA9, 0x35, 0xFF);
             }
             if (titleText != null)
             {
                 titleText.text = item.title;
-                titleText.color = fromCatalogStudio ? StudioTitleColor : DarkTitleColor;
+                titleText.color = studioPreviewMode ? new Color32(0x60, 0x32, 0x32, 0xFF) : Color.white;
             }
-            if (stageModeBadgeText != null)
+            if (sheetTitleText != null) sheetTitleText.text = item.title;
+            if (modeBadgeText != null)
             {
-                stageModeBadgeText.text = fromCatalogStudio ? "PRATINJAU 3D KOLEKSI" : "OBJEK AR TERDETEKSI";
+                modeBadgeText.text = studioPreviewMode ? "PRATINJAU KOLEKSI 3D" : "OBJEK AR TERDETEKSI";
             }
 
-            if (sheetItemTitle != null) sheetItemTitle.text = item.title;
-            if (definisiText != null) definisiText.text = item.definisi;
-            if (ciriKhasText != null) ciriKhasText.text = item.ciriKhas;
-            if (sejarahText != null) sejarahText.text = item.sejarah;
+            if (definisiBodyText != null) definisiBodyText.text = item.definisi;
+            if (ciriKhasBodyText != null) ciriKhasBodyText.text = item.ciriKhas;
+            if (sejarahBodyText != null) sejarahBodyText.text = item.sejarah;
 
             if (senjataPlaceholder != null) senjataPlaceholder.SetActive(item.category == CulturalCategory.Senjata);
             if (batikPlaceholder != null) batikPlaceholder.SetActive(item.category == CulturalCategory.Batik);
             if (rumahPlaceholder != null) rumahPlaceholder.SetActive(item.category == CulturalCategory.RumahAdat);
 
-            Reset3DRotation();
-            SetExpanded(startExpanded, true);
+            if (infoScrollRect != null)
+            {
+                if (infoScrollRect.content != null)
+                {
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(infoScrollRect.content);
+                }
+                infoScrollRect.verticalNormalizedPosition = 1f;
+            }
+
+            ResetRotation();
+            _userHasRotated = false;
+            if (rotateHintOverlay != null)
+            {
+                rotateHintOverlay.SetActive(true);
+                NyawangUIAnimator.EnsureCanvasGroup(rotateHintOverlay).alpha = 1f;
+            }
+
+            SetSheetExpanded(false, true);
+
+            if (modelSpinRoot != null && gameObject.activeInHierarchy)
+            {
+                if (_popInCo != null) StopCoroutine(_popInCo);
+                _popInCo = StartCoroutine(PopIn3DModel());
+            }
         }
+
+        private IEnumerator PopIn3DModel()
+        {
+            if (modelSpinRoot == null) yield break;
+            float elapsed = 0f;
+            float dur = 0.36f;
+            while (elapsed < dur)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float n = NyawangUIAnimator.EaseOutBack(Mathf.Clamp01(elapsed / dur), 1.3f);
+                modelSpinRoot.localScale = Vector3.one * Mathf.LerpUnclamped(0.68f, 1f, n);
+                yield return null;
+            }
+            modelSpinRoot.localScale = Vector3.one;
+        }
+
+        private void HandleHeaderTap()
+        {
+            if (_isDraggingSheet) return;
+            SetSheetExpanded(!_isExpanded, false);
+        }
+
+        private void HandleSheetDragBegin(float screenY)
+        {
+            _isDraggingSheet = true;
+            _dragStartY = screenY;
+            _dragStartHeight = _currentSheetHeight;
+        }
+
+        private void HandleSheetDragging(float screenY)
+        {
+            float deltaY = screenY - _dragStartY;
+            _currentSheetHeight = Mathf.Clamp(_dragStartHeight + deltaY, CollapsedSheetHeight, ExpandedSheetHeight);
+            _targetSheetHeight = _currentSheetHeight;
+            ApplySheetHeight(_currentSheetHeight);
+
+            if (arrowIconRect != null)
+            {
+                float ratio = Mathf.InverseLerp(CollapsedSheetHeight, ExpandedSheetHeight, _currentSheetHeight);
+                arrowIconRect.localEulerAngles = new Vector3(0f, 0f, ratio * 180f);
+            }
+        }
+
+        private void HandleSheetDragEnd(float totalDeltaY)
+        {
+            _isDraggingSheet = false;
+            bool expand = Mathf.Abs(totalDeltaY) > 28f
+                ? totalDeltaY > 0f
+                : _currentSheetHeight > (CollapsedSheetHeight + ExpandedSheetHeight) * 0.5f;
+            SetSheetExpanded(expand, false);
+        }
+
+        public void SetSheetExpanded(bool expand, bool instant)
+        {
+            _isExpanded = expand;
+            _targetSheetHeight = expand ? ExpandedSheetHeight : CollapsedSheetHeight;
+            _targetArrowZ = expand ? 180f : 0f;
+
+            if (instant && bottomSheetRect != null)
+            {
+                _currentSheetHeight = _targetSheetHeight;
+                ApplySheetHeight(_currentSheetHeight);
+                if (arrowIconRect != null)
+                {
+                    arrowIconRect.localEulerAngles = new Vector3(0f, 0f, _targetArrowZ);
+                }
+            }
+
+            if (sheetToggleHintText != null)
+            {
+                sheetToggleHintText.text = expand ? "Tutup\nInfo" : "Lihat\nInfo";
+            }
+        }
+
+        public void ToggleAutoRotate()
+        {
+            _isAutoRotating = !_isAutoRotating;
+            if (autoRotateButtonText != null)
+            {
+                autoRotateButtonText.text = _isAutoRotating ? "Jeda Putar" : "Putar 3D";
+            }
+        }
+
+        public void ResetRotation()
+        {
+            _yawAngle = -20f;
+            _pitchAngle = 8f;
+            _isAutoRotating = true;
+            if (autoRotateButtonText != null) autoRotateButtonText.text = "Jeda Putar";
+            ApplyStageRotation();
+        }
+
+        private void HandleStageDragged(Vector2 delta)
+        {
+            _yawAngle -= delta.x * 0.50f;
+            _pitchAngle = Mathf.Clamp(_pitchAngle + delta.y * 0.25f, -20f, 35f);
+            _isAutoRotating = false;
+            if (autoRotateButtonText != null) autoRotateButtonText.text = "Putar 3D";
+
+            if (!_userHasRotated)
+            {
+                _userHasRotated = true;
+                if (rotateHintOverlay != null && gameObject.activeInHierarchy)
+                {
+                    StartCoroutine(FadeOutHintBar());
+                }
+            }
+            ApplyStageRotation();
+        }
+
+        private IEnumerator FadeOutHintBar()
+        {
+            if (rotateHintOverlay == null) yield break;
+            CanvasGroup cg = NyawangUIAnimator.EnsureCanvasGroup(rotateHintOverlay);
+            float t = 0f;
+            while (t < 0.24f)
+            {
+                t += Time.unscaledDeltaTime;
+                cg.alpha = Mathf.Lerp(1f, 0f, t / 0.24f);
+                yield return null;
+            }
+            rotateHintOverlay.SetActive(false);
+        }
+
+        private void Update()
+        {
+            if (_isAutoRotating && modelSpinRoot != null)
+            {
+                _yawAngle += 24f * Time.unscaledDeltaTime;
+                ApplyStageRotation();
+            }
+
+            if (!_isDraggingSheet && bottomSheetRect != null && Mathf.Abs(_currentSheetHeight - _targetSheetHeight) > 0.35f)
+            {
+                _currentSheetHeight = Mathf.Lerp(_currentSheetHeight, _targetSheetHeight, Time.unscaledDeltaTime * 14f);
+                if (Mathf.Abs(_currentSheetHeight - _targetSheetHeight) <= 0.5f)
+                {
+                    _currentSheetHeight = _targetSheetHeight;
+                }
+                ApplySheetHeight(_currentSheetHeight);
+            }
+
+            if (arrowIconRect != null)
+            {
+                float curZ = arrowIconRect.localEulerAngles.z;
+                float nextZ = Mathf.LerpAngle(curZ, _targetArrowZ, Time.unscaledDeltaTime * 14f);
+                arrowIconRect.localEulerAngles = new Vector3(0f, 0f, nextZ);
+            }
+        }
+
+        private void ApplySheetHeight(float h)
+        {
+            if (bottomSheetRect == null) return;
+            Vector2 size = bottomSheetRect.sizeDelta;
+            size.y = h;
+            bottomSheetRect.sizeDelta = size;
+        }
+
+        private void ApplyStageRotation()
+        {
+            if (modelSpinRoot == null) return;
+            modelSpinRoot.localRotation = Quaternion.Euler(_pitchAngle, _yawAngle, 0f);
+        }
+    }
+
+    public sealed class ARStageDragHandler : MonoBehaviour, IDragHandler, IPointerDownHandler
+    {
+        public event Action<Vector2> OnDragged;
+        public event Action OnDoubleTapped;
+
+        private float _lastTapTime = -10f;
 
         public void OnPointerDown(PointerEventData eventData)
         {
-            _autoRotate = false;
-            UpdateAutoRotateLabel();
+            float now = Time.unscaledTime;
+            if (now - _lastTapTime < 0.28f)
+            {
+                OnDoubleTapped?.Invoke();
+                _lastTapTime = -10f;
+            }
+            else
+            {
+                _lastTapTime = now;
+            }
         }
 
         public void OnDrag(PointerEventData eventData)
         {
-            if (stageRenderTarget == null) return;
-            _targetYaw -= eventData.delta.x * 0.45f;
-            _targetPitch = Mathf.Clamp(_targetPitch + eventData.delta.y * 0.25f, -25f, 25f);
+            OnDragged?.Invoke(eventData.delta);
+        }
+    }
+
+    public sealed class ARSheetDragHandler : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler
+    {
+        public event Action<float> OnDragBegin;
+        public event Action<float> OnDragging;
+        public event Action<float> OnDragEnd;
+
+        private float _startY;
+
+        public void OnBeginDrag(PointerEventData eventData)
+        {
+            _startY = eventData.position.y;
+            OnDragBegin?.Invoke(_startY);
         }
 
-        private void ToggleBottomSheet()
+        public void OnDrag(PointerEventData eventData)
         {
-            SetExpanded(!_isExpanded, false);
+            OnDragging?.Invoke(eventData.position.y);
         }
 
-        private void SetExpanded(bool expanded, bool immediate)
+        public void OnEndDrag(PointerEventData eventData)
         {
-            _isExpanded = expanded;
-            if (immediate)
-            {
-                _currentSheetHeight = expanded ? ExpandedHeight : CollapsedHeight;
-                if (bottomSheetRect != null)
-                {
-                    bottomSheetRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, _currentSheetHeight);
-                }
-            }
-            if (arrowTransform != null)
-            {
-                arrowTransform.localRotation = Quaternion.Euler(0f, 0f, expanded ? 180f : 0f);
-            }
-            if (sheetToggleHint != null)
-            {
-                sheetToggleHint.text = expanded ? "Tutup\nInfo" : "Lihat\nInfo";
-            }
-            if (rotateHintBar != null)
-            {
-                rotateHintBar.SetActive(!expanded);
-            }
-            if (sheetScrollRect != null)
-            {
-                sheetScrollRect.verticalNormalizedPosition = 1f;
-            }
-        }
-
-        private void Reset3DRotation()
-        {
-            _targetYaw = 25f;
-            _targetPitch = -8f;
-            if (modelSpinRoot != null)
-            {
-                modelSpinRoot.localRotation = Quaternion.Euler(_targetPitch, _targetYaw, 0f);
-            }
-        }
-
-        private void ToggleAutoRotate()
-        {
-            _autoRotate = !_autoRotate;
-            UpdateAutoRotateLabel();
-        }
-
-        private void UpdateAutoRotateLabel()
-        {
-            if (autoRotateLabel != null)
-            {
-                autoRotateLabel.text = _autoRotate ? "Jeda Putar" : "Putar 3D";
-            }
+            OnDragEnd?.Invoke(eventData.position.y - _startY);
         }
     }
 }

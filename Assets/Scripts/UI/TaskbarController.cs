@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -7,130 +8,152 @@ namespace NyawangSunda.UI
 {
     public enum TaskbarTab
     {
-        None = -1,
-        Beranda = 0,
-        Koleksi = 1,
-        Panduan = 2,
-        Credit = 3
+        Beranda,
+        Koleksi,
+        Panduan,
+        Credit
     }
 
-    public class TaskbarController : MonoBehaviour
+    public sealed class TaskbarController : MonoBehaviour
     {
-        [Header("Buttons")]
-        [SerializeField] private Button btnBeranda;
-        [SerializeField] private Button btnKoleksi;
-        [SerializeField] private Button btnScanCenter;
-        [SerializeField] private Button btnPanduan;
-        [SerializeField] private Button btnCredit;
+        [SerializeField] private Button berandaButton;
+        [SerializeField] private Image berandaIcon;
+        [SerializeField] private TMP_Text berandaLabel;
+        [SerializeField] private Sprite berandaDefaultSprite;
+        [SerializeField] private Sprite berandaActiveSprite;
 
-        [Header("Icons")]
-        [SerializeField] private Image iconBeranda;
-        [SerializeField] private Image iconKoleksi;
-        [SerializeField] private Image iconPanduan;
-        [SerializeField] private Image iconCredit;
+        [SerializeField] private Button koleksiButton;
+        [SerializeField] private Image koleksiIcon;
+        [SerializeField] private TMP_Text koleksiLabel;
+        [SerializeField] private Sprite koleksiDefaultSprite;
+        [SerializeField] private Sprite koleksiActiveSprite;
 
-        [Header("Labels")]
-        [SerializeField] private TMP_Text labelBeranda;
-        [SerializeField] private TMP_Text labelKoleksi;
-        [SerializeField] private TMP_Text labelPanduan;
-        [SerializeField] private TMP_Text labelCredit;
+        [SerializeField] private Button scanCenterButton;
 
-        [Header("Icon Sprites")]
-        [SerializeField] private Sprite sprBerandaDefault;
-        [SerializeField] private Sprite sprBerandaActive;
-        [SerializeField] private Sprite sprKoleksiDefault;
-        [SerializeField] private Sprite sprKoleksiActive;
-        [SerializeField] private Sprite sprPanduanDefault;
-        [SerializeField] private Sprite sprPanduanActive;
-        [SerializeField] private Sprite sprCreditDefault;
-        [SerializeField] private Sprite sprCreditActive;
+        [SerializeField] private Button panduanButton;
+        [SerializeField] private Image panduanIcon;
+        [SerializeField] private TMP_Text panduanLabel;
+        [SerializeField] private Sprite panduanDefaultSprite;
+        [SerializeField] private Sprite panduanActiveSprite;
 
-        [Header("Notification Badge")]
-        [SerializeField] private GameObject badgeRoot;
-        [SerializeField] private TMP_Text badgeLabel;
+        [SerializeField] private Button creditButton;
+        [SerializeField] private Image creditIcon;
+        [SerializeField] private TMP_Text creditLabel;
+        [SerializeField] private Sprite creditDefaultSprite;
+        [SerializeField] private Sprite creditActiveSprite;
+
+        [SerializeField] private GameObject notificationBadgeRoot;
+        [SerializeField] private TMP_Text notificationBadgeText;
 
         private static readonly Color ActiveTextColor = new Color32(0x35, 0x13, 0x0B, 0xFF);
-        private static readonly Color InactiveTextColor = new Color32(0x73, 0x73, 0x73, 0xFF);
+        private static readonly Color DefaultTextColor = new Color32(0x73, 0x73, 0x73, 0xFF);
 
-        public event Action<TaskbarTab> OnTabClicked;
-        public event Action OnScanClicked;
+        private TaskbarTab _currentTab = TaskbarTab.Beranda;
+        private Coroutine _popCo;
+
+        public event Action<TaskbarTab> OnTabSelected;
+        public event Action OnScanCenterClicked;
 
         public void Configure(
-            Button berandaBtn, Image berandaIcon, TMP_Text berandaLbl, Sprite berandaDef, Sprite berandaAct,
-            Button koleksiBtn, Image koleksiIcon, TMP_Text koleksiLbl, Sprite koleksiDef, Sprite koleksiAct,
+            Button berandaBtn, Image berandaIcn, TMP_Text berandaLbl, Sprite berandaDef, Sprite berandaAct,
+            Button koleksiBtn, Image koleksiIcn, TMP_Text koleksiLbl, Sprite koleksiDef, Sprite koleksiAct,
             Button scanBtn,
-            Button panduanBtn, Image panduanIcon, TMP_Text panduanLbl, Sprite panduanDef, Sprite panduanAct,
-            Button creditBtn, Image creditIcon, TMP_Text creditLbl, Sprite creditDef, Sprite creditAct,
-            GameObject badgeObj, TMP_Text badgeTxt)
+            Button panduanBtn, Image panduanIcn, TMP_Text panduanLbl, Sprite panduanDef, Sprite panduanAct,
+            Button creditBtn, Image creditIcn, TMP_Text creditLbl, Sprite creditDef, Sprite creditAct,
+            GameObject badgeRoot, TMP_Text badgeTxt)
         {
-            btnBeranda = berandaBtn;
-            iconBeranda = berandaIcon;
-            labelBeranda = berandaLbl;
-            sprBerandaDefault = berandaDef;
-            sprBerandaActive = berandaAct;
+            berandaButton = berandaBtn; berandaIcon = berandaIcn; berandaLabel = berandaLbl;
+            berandaDefaultSprite = berandaDef; berandaActiveSprite = berandaAct;
 
-            btnKoleksi = koleksiBtn;
-            iconKoleksi = koleksiIcon;
-            labelKoleksi = koleksiLbl;
-            sprKoleksiDefault = koleksiDef;
-            sprKoleksiActive = koleksiAct;
+            koleksiButton = koleksiBtn; koleksiIcon = koleksiIcn; koleksiLabel = koleksiLbl;
+            koleksiDefaultSprite = koleksiDef; koleksiActiveSprite = koleksiAct;
 
-            btnScanCenter = scanBtn;
+            scanCenterButton = scanBtn;
 
-            btnPanduan = panduanBtn;
-            iconPanduan = panduanIcon;
-            labelPanduan = panduanLbl;
-            sprPanduanDefault = panduanDef;
-            sprPanduanActive = panduanAct;
+            panduanButton = panduanBtn; panduanIcon = panduanIcn; panduanLabel = panduanLbl;
+            panduanDefaultSprite = panduanDef; panduanActiveSprite = panduanAct;
 
-            btnCredit = creditBtn;
-            iconCredit = creditIcon;
-            labelCredit = creditLbl;
-            sprCreditDefault = creditDef;
-            sprCreditActive = creditAct;
+            creditButton = creditBtn; creditIcon = creditIcn; creditLabel = creditLbl;
+            creditDefaultSprite = creditDef; creditActiveSprite = creditAct;
 
-            badgeRoot = badgeObj;
-            badgeLabel = badgeTxt;
+            notificationBadgeRoot = badgeRoot;
+            notificationBadgeText = badgeTxt;
         }
 
         private void Awake()
         {
-            if (btnBeranda != null) btnBeranda.onClick.AddListener(() => OnTabClicked?.Invoke(TaskbarTab.Beranda));
-            if (btnKoleksi != null) btnKoleksi.onClick.AddListener(() => OnTabClicked?.Invoke(TaskbarTab.Koleksi));
-            if (btnScanCenter != null) btnScanCenter.onClick.AddListener(() => OnScanClicked?.Invoke());
-            if (btnPanduan != null) btnPanduan.onClick.AddListener(() => OnTabClicked?.Invoke(TaskbarTab.Panduan));
-            if (btnCredit != null) btnCredit.onClick.AddListener(() => OnTabClicked?.Invoke(TaskbarTab.Credit));
+            if (berandaButton != null) berandaButton.onClick.AddListener(() => OnTabSelected?.Invoke(TaskbarTab.Beranda));
+            if (koleksiButton != null) koleksiButton.onClick.AddListener(() => OnTabSelected?.Invoke(TaskbarTab.Koleksi));
+            if (scanCenterButton != null) scanCenterButton.onClick.AddListener(() => OnScanCenterClicked?.Invoke());
+            if (panduanButton != null) panduanButton.onClick.AddListener(() => OnTabSelected?.Invoke(TaskbarTab.Panduan));
+            if (creditButton != null) creditButton.onClick.AddListener(() => OnTabSelected?.Invoke(TaskbarTab.Credit));
         }
 
-        public void SetActiveTab(TaskbarTab tab)
+        public void SetActiveTab(TaskbarTab activeTab)
         {
-            UpdateTabVisual(iconBeranda, labelBeranda, sprBerandaDefault, sprBerandaActive, tab == TaskbarTab.Beranda);
-            UpdateTabVisual(iconKoleksi, labelKoleksi, sprKoleksiDefault, sprKoleksiActive, tab == TaskbarTab.Koleksi);
-            UpdateTabVisual(iconPanduan, labelPanduan, sprPanduanDefault, sprPanduanActive, tab == TaskbarTab.Panduan);
-            UpdateTabVisual(iconCredit, labelCredit, sprCreditDefault, sprCreditActive, tab == TaskbarTab.Credit);
-        }
+            bool changed = _currentTab != activeTab;
+            _currentTab = activeTab;
 
-        public void SetBadgeCount(int count)
-        {
-            if (badgeRoot == null) return;
-            bool visible = count > 0;
-            badgeRoot.SetActive(visible);
-            if (visible && badgeLabel != null)
+            ApplyTabState(berandaIcon, berandaLabel, berandaDefaultSprite, berandaActiveSprite, activeTab == TaskbarTab.Beranda);
+            ApplyTabState(koleksiIcon, koleksiLabel, koleksiDefaultSprite, koleksiActiveSprite, activeTab == TaskbarTab.Koleksi);
+            ApplyTabState(panduanIcon, panduanLabel, panduanDefaultSprite, panduanActiveSprite, activeTab == TaskbarTab.Panduan);
+            ApplyTabState(creditIcon, creditLabel, creditDefaultSprite, creditActiveSprite, activeTab == TaskbarTab.Credit);
+
+            if (changed && gameObject.activeInHierarchy)
             {
-                badgeLabel.text = count > 99 ? "99+" : count.ToString();
+                Image popTarget = activeTab switch
+                {
+                    TaskbarTab.Beranda => berandaIcon,
+                    TaskbarTab.Koleksi => koleksiIcon,
+                    TaskbarTab.Panduan => panduanIcon,
+                    TaskbarTab.Credit => creditIcon,
+                    _ => null
+                };
+                if (popTarget != null)
+                {
+                    if (_popCo != null) StopCoroutine(_popCo);
+                    _popCo = StartCoroutine(PopIcon(popTarget.rectTransform));
+                }
             }
         }
 
-        private static void UpdateTabVisual(Image icon, TMP_Text label, Sprite defSprite, Sprite actSprite, bool active)
+        private IEnumerator PopIcon(RectTransform rt)
+        {
+            if (rt == null) yield break;
+            float elapsed = 0f;
+            float dur = 0.22f;
+            while (elapsed < dur)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float n = Mathf.Clamp01(elapsed / dur);
+                float s = 1f + Mathf.Sin(n * Mathf.PI) * 0.20f;
+                rt.localScale = Vector3.one * s;
+                yield return null;
+            }
+            rt.localScale = Vector3.one;
+        }
+
+        public void SetNotificationCount(int unreadNewCount)
+        {
+            if (notificationBadgeRoot == null) return;
+            bool show = unreadNewCount > 0;
+            notificationBadgeRoot.SetActive(show);
+            if (show && notificationBadgeText != null)
+            {
+                notificationBadgeText.text = unreadNewCount > 9 ? "9+" : unreadNewCount.ToString();
+            }
+        }
+
+        private static void ApplyTabState(Image icon, TMP_Text label, Sprite defaultSpr, Sprite activeSpr, bool isActive)
         {
             if (icon != null)
             {
-                Sprite target = active ? actSprite : defSprite;
+                Sprite target = isActive ? activeSpr : defaultSpr;
                 if (target != null) icon.sprite = target;
             }
             if (label != null)
             {
-                label.color = active ? ActiveTextColor : InactiveTextColor;
+                label.color = isActive ? ActiveTextColor : DefaultTextColor;
             }
         }
     }
