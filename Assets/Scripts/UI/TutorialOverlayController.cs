@@ -176,7 +176,7 @@ namespace NyawangSunda.UI
                     tooltipCenterX = 0f,
                     tooltipTopY = 251f,
                     tooltipWidth = 332f,
-                    tooltipHeight = 82f,
+                    tooltipHeight = 92f,
                     useSlideUpMotion = false,
                     spotlightPadding = 6f,
                     showNextArrow = true,
@@ -221,7 +221,7 @@ namespace NyawangSunda.UI
                     tooltipHeight = 76f,
                     useSlideUpMotion = false,
                     spotlightPadding = 0f,
-                    showNextArrow = true,
+                    showNextArrow = false,
                     allowTapSpotlightToAdvance = false
                 }
             };
@@ -254,6 +254,14 @@ namespace NyawangSunda.UI
             OnTutorialCompleted?.Invoke();
         }
 
+        private void OnRectTransformDimensionsChange()
+        {
+            if (gameObject.activeInHierarchy && _steps != null && _currentStep >= 0 && _currentStep < _steps.Length)
+            {
+                UpdateSpotlightCutout(_currentStep, _steps[_currentStep]);
+            }
+        }
+
         private void Update()
         {
             if (nextArrowRect != null && nextArrowRect.gameObject.activeInHierarchy)
@@ -268,11 +276,20 @@ namespace NyawangSunda.UI
             StepSpec step = _steps[index];
             OnScreenContextRequired?.Invoke(step.screen);
 
+            bool isLastStep = index >= _steps.Length - 1;
             if (stepCounterText != null) stepCounterText.text = $"{index + 1}/{_steps.Length}";
             if (titleText != null) titleText.gameObject.SetActive(false);
             if (bodyText != null) bodyText.text = step.body;
-            if (nextButtonText != null) nextButtonText.text = index >= _steps.Length - 1 ? "Selesai" : "";
-            if (nextArrowRect != null) nextArrowRect.gameObject.SetActive(step.showNextArrow);
+            if (nextButtonText != null) nextButtonText.text = isLastStep ? "Selesai" : "";
+            if (nextButton != null)
+            {
+                RectTransform nextRt = nextButton.GetComponent<RectTransform>();
+                if (nextRt != null)
+                {
+                    nextRt.sizeDelta = new Vector2(isLastStep ? 68f : 36f, 32f);
+                }
+            }
+            if (nextArrowRect != null) nextArrowRect.gameObject.SetActive(!isLastStep && step.showNextArrow);
 
             UpdateSpotlightCutout(index, step);
 

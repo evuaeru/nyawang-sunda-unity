@@ -11,6 +11,7 @@ namespace NyawangSunda.Editor
     {
         private const string TargetPrefix = "Assets/UI/Sprites/";
         private const string ShapesPrefix = "Assets/UI/Sprites/00_Shared/Shapes/Shape_";
+        private const string LoadingPrefix = "Assets/UI/Sprites/00_Shared/Loading/";
 
         private void OnPreprocessTexture()
         {
@@ -34,6 +35,15 @@ namespace NyawangSunda.Editor
                     importer.spritePixelsPerUnit = 300f;
                     importer.textureCompression = TextureImporterCompression.Uncompressed;
                     ApplyShapeBorder(normalizedPath, importer);
+                }
+                else if (normalizedPath.StartsWith(LoadingPrefix))
+                {
+                    importer.textureCompression = TextureImporterCompression.Uncompressed;
+                    TextureImporterSettings settings = new TextureImporterSettings();
+                    importer.ReadTextureSettings(settings);
+                    settings.spriteMeshType = SpriteMeshType.FullRect;
+                    settings.spritePivot = new Vector2(0.5f, 0.5f);
+                    importer.SetTextureSettings(settings);
                 }
             }
         }

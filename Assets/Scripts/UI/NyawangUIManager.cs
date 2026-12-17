@@ -148,9 +148,9 @@ namespace NyawangSunda.UI
                 taskbar.OnTabSelected += HandleTaskbarTabSelected;
                 taskbar.OnScanCenterClicked += () =>
                 {
-                    if (caraPakaiModal != null && caraPakaiModal.gameObject.activeSelf)
+                    if (caraPakaiModal != null && caraPakaiModal.IsOpen)
                     {
-                        caraPakaiModal.HideAnimated();
+                        caraPakaiModal.HideImmediate();
                     }
                     NavigateTo(AppScreen.CameraAR);
                 };
@@ -164,6 +164,12 @@ namespace NyawangSunda.UI
 
         private void HandleTutorialContext(TutorialTargetScreen screenCtx)
         {
+            if (caraPakaiModal != null && caraPakaiModal.IsOpen)
+            {
+                caraPakaiModal.HideImmediate();
+                SyncTaskbarForScreen(_currentScreen);
+            }
+
             switch (screenCtx)
             {
                 case TutorialTargetScreen.Home:
@@ -210,6 +216,11 @@ namespace NyawangSunda.UI
                     OpenCatalogScreen(true);
                     break;
                 case TaskbarTab.Panduan:
+                    if (caraPakaiModal != null && caraPakaiModal.IsOpen)
+                    {
+                        HideCaraPakaiModal();
+                        break;
+                    }
                     if (_currentScreen != AppScreen.Home && _currentScreen != AppScreen.Catalog && _currentScreen != AppScreen.Credit)
                     {
                         NavigateTo(AppScreen.Home);
@@ -248,9 +259,9 @@ namespace NyawangSunda.UI
 
         private void StartTutorialFlow()
         {
-            if (caraPakaiModal != null && caraPakaiModal.gameObject.activeSelf)
+            if (caraPakaiModal != null && caraPakaiModal.IsOpen)
             {
-                caraPakaiModal.HideAnimated();
+                caraPakaiModal.HideImmediate();
             }
             tutorialOverlay?.BeginTutorial();
         }
@@ -310,6 +321,13 @@ namespace NyawangSunda.UI
 
         public void NavigateTo(AppScreen screen, bool animated = true)
         {
+            if (_transitionCo != null)
+            {
+                StopCoroutine(_transitionCo);
+                _transitionCo = null;
+                SetAllScreensImmediate(_currentScreen);
+            }
+
             AppScreen prevScreen = _currentScreen;
             _currentScreen = screen;
 
@@ -323,11 +341,6 @@ namespace NyawangSunda.UI
             }
             else
             {
-                if (_transitionCo != null)
-                {
-                    StopCoroutine(_transitionCo);
-                    SetAllScreensImmediate(prevScreen);
-                }
                 _transitionCo = StartCoroutine(TransitionScreensRoutine(outgoing, incoming, screen));
             }
 

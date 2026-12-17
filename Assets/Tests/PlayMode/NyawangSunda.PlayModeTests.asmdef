@@ -1,0 +1,26 @@
+{
+    "name": "NyawangSunda.PlayModeTests",
+    "rootNamespace": "NyawangSunda.Tests.PlayMode",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "NyawangSunda.Runtime",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro",
+        "VuforiaScripts"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll",
+        "Vuforia.Unity.Engine.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

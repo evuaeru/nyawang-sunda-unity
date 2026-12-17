@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using NyawangSunda.Data;
 using NyawangSunda.UI;
 using TMPro;
@@ -10,6 +11,9 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+using Image = UnityEngine.UI.Image;
+using Vuforia;
+using Vuforia.EditorClasses;
 
 namespace NyawangSunda.Editor
 {
@@ -54,20 +58,30 @@ namespace NyawangSunda.Editor
             EnsureTmpResources();
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
             ForceReimportShapeSprites();
+            EnsureVuforiaConfiguration();
 
             _fontRegular = ResolveTmpFont();
             _uiSprite = TryLoadBuiltinUISprite();
 
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // 1. Main Camera
-            GameObject camGo = new GameObject("Main Camera");
+            // 1. ARCamera (Vuforia-ready Main Camera; delayed init so camera opens only on CameraAR screen)
+            GameObject camGo = new GameObject("ARCamera");
             camGo.tag = "MainCamera";
             Camera mainCam = camGo.AddComponent<Camera>();
             mainCam.clearFlags = CameraClearFlags.SolidColor;
             mainCam.backgroundColor = new Color32(0x1C, 0x14, 0x11, 0xFF);
-            mainCam.cullingMask = 0;
+            mainCam.cullingMask = 1 << 0;
+            mainCam.nearClipPlane = 0.05f;
+            mainCam.farClipPlane = 200f;
             camGo.AddComponent<AudioListener>();
+
+            VuforiaBehaviour vuforiaBehaviour = camGo.AddComponent<VuforiaBehaviour>();
+            vuforiaBehaviour.enabled = false;
+            VuforiaARBridge arBridge = camGo.AddComponent<VuforiaARBridge>();
+
+            GameObject targetsRoot = new GameObject("VuforiaTargetsRoot");
+            arBridge.Configure(mainCam, vuforiaBehaviour, targetsRoot.transform);
 
             // 2. EventSystem
             GameObject esGo = new GameObject("EventSystem");
@@ -92,29 +106,79 @@ namespace NyawangSunda.Editor
 
             canvasGo.AddComponent<GraphicRaycaster>();
 
-            GameObject desktopBackdrop = CreatePanel("DesktopOuterBackdrop", canvasGo.transform, new Color32(0x19, 0x12, 0x10, 0xFF));
+            // 4-panel outer backdrop leaves PhoneViewport center open so ARCamera shows directly inside PhoneViewport
+            GameObject desktopBackdrop = new GameObject("DesktopOuterBackdrop", typeof(RectTransform));
+            desktopBackdrop.transform.SetParent(canvasGo.transform, false);
             StretchFull(desktopBackdrop.GetComponent<RectTransform>());
-            GameObject hintOutside = CreateText("DesktopHint", desktopBackdrop.transform, "Nyawang Sunda AR • Pratinjau Mode Potret (412×917)", 12, FontStyles.Normal, new Color(1f, 1f, 1f, 0.35f), TextAlignmentOptions.Bottom);
+
+            Color outerColor = new Color32(0x14, 0x0F, 0x0D, 0xFF);
+            GameObject bdLeft = CreatePanel("BackdropLeft", desktopBackdrop.transform, outerColor);
+            GameObject bdRight = CreatePanel("BackdropRight", desktopBackdrop.transform, outerColor);
+            GameObject bdTop = CreatePanel("BackdropTop", desktopBackdrop.transform, outerColor);
+            GameObject bdBottom = CreatePanel("BackdropBottom", desktopBackdrop.transform, outerColor);
+            bdLeft.GetComponent<Image>().raycastTarget = true;
+            bdRight.GetComponent<Image>().raycastTarget = true;
+            bdTop.GetComponent<Image>().raycastTarget = true;
+            bdBottom.GetComponent<Image>().raycastTarget = true;
+
+            GameObject hintOutside = CreateText("DesktopHint", bdLeft.transform, "Nyawang Sunda AR\nMode Potret HP (412×917)", 11, FontStyles.Normal, new Color(1f, 1f, 1f, 0.30f), TextAlignmentOptions.BottomLeft);
             RectTransform hintRt = hintOutside.GetComponent<RectTransform>();
             hintRt.anchorMin = new Vector2(0f, 0f);
             hintRt.anchorMax = new Vector2(1f, 0f);
-            hintRt.pivot = new Vector2(0.5f, 0f);
-            hintRt.anchoredPosition = new Vector2(0f, 12f);
-            hintRt.sizeDelta = new Vector2(0f, 24f);
+            hintRt.pivot = new Vector2(0f, 0f);
+            hintRt.anchoredPosition = new Vector2(14f, 14f);
+            hintRt.sizeDelta = new Vector2(-28f, 36f);
+
+            GameObject phoneBorder = new GameObject("PhoneFrameBorder", typeof(RectTransform));
+            phoneBorder.transform.SetParent(canvasGo.transform, false);
+            Color borderCol = new Color32(0x3D, 0x30, 0x2B, 0xFF);
+            GameObject pfLeft = CreatePanel("BorderLeft", phoneBorder.transform, borderCol);
+            RectTransform pfLRt = pfLeft.GetComponent<RectTransform>();
+            pfLRt.anchorMin = new Vector2(0f, 0f); pfLRt.anchorMax = new Vector2(0f, 1f);
+            pfLRt.pivot = new Vector2(0f, 0.5f); pfLRt.anchoredPosition = Vector2.zero; pfLRt.sizeDelta = new Vector2(4f, 0f);
+            pfLeft.GetComponent<Image>().raycastTarget = false;
+
+            GameObject pfRight = CreatePanel("BorderRight", phoneBorder.transform, borderCol);
+            RectTransform pfRRt = pfRight.GetComponent<RectTransform>();
+            pfRRt.anchorMin = new Vector2(1f, 0f); pfRRt.anchorMax = new Vector2(1f, 1f);
+            pfRRt.pivot = new Vector2(1f, 0.5f); pfRRt.anchoredPosition = Vector2.zero; pfRRt.sizeDelta = new Vector2(4f, 0f);
+            pfRight.GetComponent<Image>().raycastTarget = false;
+
+            GameObject pfTop = CreatePanel("BorderTop", phoneBorder.transform, borderCol);
+            RectTransform pfTRt = pfTop.GetComponent<RectTransform>();
+            pfTRt.anchorMin = new Vector2(0f, 1f); pfTRt.anchorMax = new Vector2(1f, 1f);
+            pfTRt.pivot = new Vector2(0.5f, 1f); pfTRt.anchoredPosition = Vector2.zero; pfTRt.sizeDelta = new Vector2(0f, 4f);
+            pfTop.GetComponent<Image>().raycastTarget = false;
+
+            GameObject pfBottom = CreatePanel("BorderBottom", phoneBorder.transform, borderCol);
+            RectTransform pfBRt = pfBottom.GetComponent<RectTransform>();
+            pfBRt.anchorMin = new Vector2(0f, 0f); pfBRt.anchorMax = new Vector2(1f, 0f);
+            pfBRt.pivot = new Vector2(0.5f, 0f); pfBRt.anchoredPosition = Vector2.zero; pfBRt.sizeDelta = new Vector2(0f, 4f);
+            pfBottom.GetComponent<Image>().raycastTarget = false;
 
             GameObject phoneViewport = new GameObject("PhoneViewport", typeof(RectTransform), typeof(RectMask2D));
             phoneViewport.transform.SetParent(canvasGo.transform, false);
             RectTransform viewportRt = phoneViewport.GetComponent<RectTransform>();
-            StretchFull(viewportRt);
+            viewportRt.anchorMin = new Vector2(0.5f, 0.5f);
+            viewportRt.anchorMax = new Vector2(0.5f, 0.5f);
+            viewportRt.pivot = new Vector2(0.5f, 0.5f);
+            viewportRt.anchoredPosition = Vector2.zero;
+            viewportRt.sizeDelta = new Vector2(412f, 917f);
 
             ResponsiveViewportFitter viewportFitter = canvasGo.AddComponent<ResponsiveViewportFitter>();
             viewportFitter.Configure(viewportRt, desktopBackdrop);
+            viewportFitter.ConfigureFramePanels(
+                bdLeft.GetComponent<RectTransform>(),
+                bdRight.GetComponent<RectTransform>(),
+                bdTop.GetComponent<RectTransform>(),
+                bdBottom.GetComponent<RectTransform>(),
+                phoneBorder.GetComponent<RectTransform>());
 
             // 5. Build Screens
             SplashScreenController splashCtrl = BuildSplashScreen(phoneViewport.transform);
             HomeScreenController homeCtrl = BuildHomeScreen(phoneViewport.transform, out RectTransform homeKoleksiCardRt, out RectTransform homeCaraPakaiCardRt);
             CatalogScreenController catalogCtrl = BuildCatalogScreen(phoneViewport.transform);
-            CameraARController cameraCtrl = BuildCameraARScreen(phoneViewport.transform, out RectTransform camShutterRt);
+            CameraARController cameraCtrl = BuildCameraARScreen(phoneViewport.transform, arBridge, out RectTransform camShutterRt);
             ARResultController resultCtrl = BuildARResultScreen(phoneViewport.transform, stageRt, modelSpinRoot, senjataModel, batikModel, rumahModel, out RectTransform arBackRt);
             CreditScreenController creditCtrl = BuildCreditScreen(phoneViewport.transform);
 
@@ -255,8 +319,34 @@ namespace NyawangSunda.Editor
                 LoadSprite("00_Shared/Loading/Loading_Spinner_05.png")
             };
 
-            GameObject spinnerGo = CreateSpriteImage("Loading_Spinner", root.transform, "00_Shared/Loading/Loading_Spinner_02.png", true);
-            SetTopCenterRect(spinnerGo.GetComponent<RectTransform>(), 0f, 619.5f, 35f, 35f);
+            GameObject spinnerTrackGo = CreateSpriteImage("Loading_Spinner_Track", root.transform, "00_Shared/Loading/Loading_Spinner_05.png", true);
+            RectTransform spinnerTrackRt = spinnerTrackGo.GetComponent<RectTransform>();
+            spinnerTrackRt.anchorMin = new Vector2(0.5f, 1f);
+            spinnerTrackRt.anchorMax = new Vector2(0.5f, 1f);
+            spinnerTrackRt.pivot = new Vector2(0.5f, 0.5f);
+            spinnerTrackRt.anchoredPosition = new Vector2(0f, -637f);
+            spinnerTrackRt.sizeDelta = new Vector2(35f, 35f);
+            Image spinnerTrackImg = spinnerTrackGo.GetComponent<Image>();
+            spinnerTrackImg.raycastTarget = false;
+            spinnerTrackImg.color = new Color(1f, 1f, 1f, 0f);
+            spinnerTrackGo.SetActive(false);
+
+            GameObject spinnerGo = CreateSpriteImage("Loading_Spinner", root.transform, "00_Shared/Loading/Loading_Spinner_05.png", true);
+            RectTransform spinnerRt = spinnerGo.GetComponent<RectTransform>();
+            spinnerRt.anchorMin = new Vector2(0.5f, 1f);
+            spinnerRt.anchorMax = new Vector2(0.5f, 1f);
+            spinnerRt.pivot = new Vector2(0.5f, 0.5f);
+            spinnerRt.anchoredPosition = new Vector2(0f, -637f);
+            spinnerRt.sizeDelta = new Vector2(35f, 35f);
+            Image spinnerImg = spinnerGo.GetComponent<Image>();
+            spinnerImg.type = Image.Type.Filled;
+            spinnerImg.fillMethod = Image.FillMethod.Radial360;
+            spinnerImg.fillOrigin = (int)Image.Origin360.Top;
+            spinnerImg.fillClockwise = true;
+            spinnerImg.fillAmount = 0f;
+            spinnerImg.raycastTarget = false;
+            spinnerImg.color = new Color(1f, 1f, 1f, 0f);
+            spinnerGo.SetActive(false);
 
             Sprite sprEnterDef = LoadSprite("01_Splash/Btn_MasukBeranda_Default.png");
             Sprite sprEnterHov = LoadSprite("01_Splash/Btn_MasukBeranda_Hover.png");
@@ -275,7 +365,8 @@ namespace NyawangSunda.Editor
                 TextAlignmentOptions.Center);
             SetTopCenterRect(footer.GetComponent<RectTransform>(), 0f, 746f, 160f, 20f);
 
-            ctrl.Configure(spinnerGo.GetComponent<Image>(), frames, enterBtn);
+            ctrl.Configure(spinnerImg, frames, enterBtn);
+            ctrl.ConfigureTrack(spinnerTrackImg);
             ctrl.ConfigureEntranceTargets(emblemRt, badgeRt, logoTextRt, taglineRt, ornRt);
             return ctrl;
         }
@@ -457,7 +548,7 @@ namespace NyawangSunda.Editor
             StretchFull(sorotanBg.GetComponent<RectTransform>());
 
             GameObject thumbGo = CreateSpriteImage("Thumb", sorotanUnlockedGrp.transform, "02_Home/Sorotan/Thumb_01_kujang.png", true);
-            SetTopLeftRect(thumbGo.GetComponent<RectTransform>(), 15f, 13f, 96f, 113f);
+            SetTopLeftRect(thumbGo.GetComponent<RectTransform>(), 14f, 18f, 98f, 142f);
             thumbGo.GetComponent<Image>().raycastTarget = false;
 
             GameObject uTitle = CreateText("Title", sorotanUnlockedGrp.transform, "Kujang", 16, FontStyles.Bold, new Color32(0x78, 0x42, 0x42, 0xFF), TextAlignmentOptions.Left);
@@ -742,10 +833,13 @@ namespace NyawangSunda.Editor
         // ------------------------------------------------------------------
         // SCREEN 4: CAMERA AR (Figma node 160:679)
         // ------------------------------------------------------------------
-        private static CameraARController BuildCameraARScreen(Transform parent, out RectTransform shutterRtOut)
+        private static CameraARController BuildCameraARScreen(Transform parent, VuforiaARBridge arBridge, out RectTransform shutterRtOut)
         {
             GameObject root = CreatePanel("Screen_CameraAR", parent, Color.black);
             StretchFull(root.GetComponent<RectTransform>());
+            root.AddComponent<RectMask2D>();
+            Image rootBgImg = root.GetComponent<Image>();
+            rootBgImg.raycastTarget = false;
             CameraARController ctrl = root.AddComponent<CameraARController>();
 
             GameObject fallbackBg = CreateSpriteImage("FallbackBackdrop", root.transform, "00_Shared/Shapes/Grad_Camera_BG.png", false);
@@ -844,6 +938,7 @@ namespace NyawangSunda.Editor
                 simContainer,
                 simTemplateBtn);
             ctrl.ConfigureEffects(scanLineRt, flashImg);
+            ctrl.ConfigureARIntegration(rootBgImg, arBridge);
 
             return ctrl;
         }
@@ -900,7 +995,7 @@ namespace NyawangSunda.Editor
 
             // Rotate 3D Hint Bar (clean rounded corners + vertical float)
             GameObject rotateHintBar = CreateSpriteImage("NotifBar_Rotate3D", root.transform, "00_Shared/Buttons/NotifBar_Rotate3D.png", true);
-            SetBottomCenterRect(rotateHintBar.GetComponent<RectTransform>(), 0f, 134f, 137f, 38f);
+            SetBottomCenterRect(rotateHintBar.GetComponent<RectTransform>(), 0f, 86f, 137f, 38f);
             rotateHintBar.GetComponent<Image>().raycastTarget = false;
             rotateHintBar.AddComponent<NyawangIdleMotion>().Configure(NyawangIdleMotion.MotionKind.VerticalFloat, 3.0f, 2.2f);
 
@@ -966,6 +1061,7 @@ namespace NyawangSunda.Editor
 
             // Bottom Gesture Indicator inside Sheet (Figma Rectangle 58, 137x4)
             GameObject bottomIndicator = CreateShapePanel("Sheet_BottomIndicator", sheetBody.transform, ShapeCapsule, new Color32(0xAF, 0xAC, 0xAC, 0xFF));
+            bottomIndicator.GetComponent<Image>().pixelsPerUnitMultiplier = 7f;
             SetBottomCenterRect(bottomIndicator.GetComponent<RectTransform>(), 0f, 12f, 137f, 4f);
 
             // White Top-Rounded Header Pill (72px tall)
@@ -982,6 +1078,7 @@ namespace NyawangSunda.Editor
             toggleSheetBtn.transition = Selectable.Transition.None;
 
             GameObject dragHandle = CreateShapePanel("Handle_DragBar", hdrPillGo.transform, ShapeCapsule, new Color32(0xAF, 0xAC, 0xAC, 0xFF));
+            dragHandle.GetComponent<Image>().pixelsPerUnitMultiplier = 7f;
             SetTopCenterRect(dragHandle.GetComponent<RectTransform>(), 0f, 9f, 60f, 4f);
 
             GameObject sheetNameGo = CreateText("Sheet_ItemName", hdrPillGo.transform, "Kujang", 15, FontStyles.Bold, BrownHeader, TextAlignmentOptions.Left);
@@ -1029,14 +1126,18 @@ namespace NyawangSunda.Editor
             HorizontalLayoutGroup hlg = row.GetComponent<HorizontalLayoutGroup>();
             hlg.spacing = 12f;
             hlg.childAlignment = TextAnchor.UpperLeft;
-            hlg.childControlWidth = false;
+            hlg.childControlWidth = true;
             hlg.childControlHeight = true;
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = false;
 
             GameObject badgeWrap = new GameObject("BadgeWrap", typeof(RectTransform));
             badgeWrap.transform.SetParent(row.transform, false);
-            AddLayoutElement(badgeWrap, 24f, 116f);
+            LayoutElement badgeLe = badgeWrap.AddComponent<LayoutElement>();
+            badgeLe.minWidth = 116f;
+            badgeLe.preferredWidth = 116f;
+            badgeLe.flexibleWidth = 0f;
+            badgeLe.preferredHeight = 24f;
 
             GameObject badgePill = CreateShapePanel("Pill_" + badgeLabel, badgeWrap.transform, ShapeRounded10, new Color32(0xEC, 0xDF, 0xCE, 0xFF));
             SetTopLeftRect(badgePill.GetComponent<RectTransform>(), 0f, 0f, 116f, 22f);
@@ -1240,7 +1341,7 @@ namespace NyawangSunda.Editor
             bgGo.GetComponent<Image>().raycastTarget = true;
 
             GameObject bodyGo = CreateText("Tutorial_Body", boxGo.transform, "Selamat datang di Nyawang Sunda...", 12, FontStyles.Normal, Color.black, TextAlignmentOptions.TopLeft);
-            SetTopLeftRect(bodyGo.GetComponent<RectTransform>(), 16f, 14f, 276f, 48f);
+            StretchFull(bodyGo.GetComponent<RectTransform>(), 16f, 44f, 12f, 24f);
             bodyGo.GetComponent<TMP_Text>().textWrappingMode = TextWrappingModes.Normal;
 
             GameObject stepGo = CreateText("Tutorial_Step", boxGo.transform, "1/7", 9.5f, FontStyles.Bold, new Color32(0x9A, 0x8F, 0x85, 0xFF), TextAlignmentOptions.Left);
@@ -1255,9 +1356,9 @@ namespace NyawangSunda.Editor
             StretchFull(skipLbl.GetComponent<RectTransform>());
 
             Button btnNext = CreateButtonContainer("Btn_TutorialNext", boxGo.transform, Color.clear);
-            SetBottomRightRect(btnNext.GetComponent<RectTransform>(), 10f, 6f, 36f, 32f);
-            GameObject nextLbl = CreateText("Label", btnNext.transform, "", 10, FontStyles.Bold, Terracotta, TextAlignmentOptions.Center);
-            StretchFull(nextLbl.GetComponent<RectTransform>());
+            SetBottomRightRect(btnNext.GetComponent<RectTransform>(), 10f, 6f, 64f, 32f);
+            GameObject nextLbl = CreateText("Label", btnNext.transform, "", 11, FontStyles.Bold, Terracotta, TextAlignmentOptions.Right);
+            StretchFull(nextLbl.GetComponent<RectTransform>(), 4f, 6f, 0f, 0f);
 
             GameObject arrowGo = CreateSpriteImage("Icon_Next_DoubleArrow", boxGo.transform, "03_Tutorial/Icon_Next_DoubleArrow.png", true);
             RectTransform arrowRt = arrowGo.GetComponent<RectTransform>();
@@ -1430,7 +1531,7 @@ namespace NyawangSunda.Editor
             Material matRoof = CreateOrLoadMaterial("Mat_RoofTerracotta.mat", shader, Terracotta, 0.1f, 0.35f);
 
             GameObject stageRoot = new GameObject("ARPreviewStageRoot");
-            stageRoot.transform.position = new Vector3(0f, -200f, 0f);
+            stageRoot.transform.position = new Vector3(0f, -5000f, 0f);
 
             GameObject lightGo = new GameObject("StageDirectionalLight");
             lightGo.transform.SetParent(stageRoot.transform, false);
@@ -1507,31 +1608,133 @@ namespace NyawangSunda.Editor
             }
         }
 
+        private static void EnsureVuforiaConfiguration()
+        {
+            if (!Directory.Exists("Assets/Resources"))
+            {
+                Directory.CreateDirectory("Assets/Resources");
+            }
+
+            const string assetPath = "Assets/Resources/VuforiaConfiguration.asset";
+            VuforiaConfiguration config = AssetDatabase.LoadAssetAtPath<VuforiaConfiguration>(assetPath);
+            if (config == null)
+            {
+                config = VuforiaConfigurationEditor.LoadConfigurationObject();
+            }
+            if (config == null)
+            {
+                config = VuforiaConfiguration.Instance;
+            }
+            if (config == null)
+            {
+                config = ScriptableObject.CreateInstance<VuforiaConfiguration>();
+            }
+            if (config != null)
+            {
+                string existingPath = AssetDatabase.GetAssetPath(config);
+                if (string.IsNullOrEmpty(existingPath) || !existingPath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+                {
+                    config = UnityEngine.Object.Instantiate(config);
+                    config.name = "VuforiaConfiguration";
+                    AssetDatabase.CreateAsset(config, assetPath);
+                }
+                config.Vuforia.DelayedInitialization = true;
+                config.PlayMode.PlayModeType = PlayModeType.WEBCAM;
+                AcceptVuforiaEula(config);
+                EditorUtility.SetDirty(config);
+                AssetDatabase.SaveAssets();
+            }
+        }
+
+        private static void AcceptVuforiaEula(VuforiaConfiguration config)
+        {
+            try
+            {
+                System.Reflection.Assembly editorAsm = typeof(VuforiaConfigurationEditor).Assembly;
+                Type evuType = editorAsm.GetType("Vuforia.EditorClasses.EulaVersioningUtility");
+                if (evuType != null)
+                {
+                    MethodInfo createMethod = evuType.GetMethod(
+                        "CreateDefaultEulEulaVersioningUtility",
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    object evu = createMethod?.Invoke(null, null);
+                    if (evu != null)
+                    {
+                        MethodInfo acceptMethod = evuType.GetMethod(
+                            "AcceptCurrentVuforiaVersion",
+                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                        acceptMethod?.Invoke(evu, null);
+                    }
+                }
+
+                Type taskType = editorAsm.GetType("Vuforia.EditorClasses.SetEulaAcceptedInConfigTask");
+                if (taskType != null)
+                {
+                    object task = Activator.CreateInstance(taskType, true);
+                    taskType.GetMethod("Execute", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                        ?.Invoke(task, null);
+                }
+
+                if (config != null)
+                {
+                    EditorUtility.SetDirty(config);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[NyawangUISceneBuilder] Could not auto-accept Vuforia EULA: " + ex.Message);
+            }
+        }
+
         private static void ForceReimportShapeSprites()
         {
             string shapesFolder = "Assets/UI/Sprites/00_Shared/Shapes";
-            if (!Directory.Exists(shapesFolder)) return;
-
-            string[] files = Directory.GetFiles(shapesFolder, "*.png", SearchOption.TopDirectoryOnly);
             bool anyReimported = false;
-            for (int i = 0; i < files.Length; i++)
+
+            if (Directory.Exists(shapesFolder))
             {
-                string assetPath = files[i].Replace('\\', '/');
-                if (AssetImporter.GetAtPath(assetPath) is TextureImporter importer)
+                string[] files = Directory.GetFiles(shapesFolder, "*.png", SearchOption.TopDirectoryOnly);
+                for (int i = 0; i < files.Length; i++)
                 {
-                    if (assetPath.Contains("/Shape_") &&
-                        (Mathf.Abs(importer.spritePixelsPerUnit - 300f) > 0.1f || importer.spriteBorder == Vector4.zero))
+                    string assetPath = files[i].Replace('\\', '/');
+                    if (AssetImporter.GetAtPath(assetPath) is TextureImporter importer)
                     {
-                        AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-                        anyReimported = true;
-                    }
-                    else if (assetPath.Contains("/Grad_") && importer.textureType != TextureImporterType.Sprite)
-                    {
-                        AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-                        anyReimported = true;
+                        if (assetPath.Contains("/Shape_") &&
+                            (Mathf.Abs(importer.spritePixelsPerUnit - 300f) > 0.1f || importer.spriteBorder == Vector4.zero))
+                        {
+                            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+                            anyReimported = true;
+                        }
+                        else if (assetPath.Contains("/Grad_") && importer.textureType != TextureImporterType.Sprite)
+                        {
+                            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+                            anyReimported = true;
+                        }
                     }
                 }
             }
+
+            string loadingFolder = "Assets/UI/Sprites/00_Shared/Loading";
+            if (Directory.Exists(loadingFolder))
+            {
+                string[] files = Directory.GetFiles(loadingFolder, "*.png", SearchOption.TopDirectoryOnly);
+                for (int i = 0; i < files.Length; i++)
+                {
+                    string assetPath = files[i].Replace('\\', '/');
+                    if (AssetImporter.GetAtPath(assetPath) is TextureImporter importer)
+                    {
+                        TextureImporterSettings settings = new TextureImporterSettings();
+                        importer.ReadTextureSettings(settings);
+                        if (settings.spriteMeshType != SpriteMeshType.FullRect ||
+                            importer.textureCompression != TextureImporterCompression.Uncompressed)
+                        {
+                            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+                            anyReimported = true;
+                        }
+                    }
+                }
+            }
+
             if (anyReimported)
             {
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
@@ -1582,10 +1785,16 @@ namespace NyawangSunda.Editor
 
         private static RenderTexture CreateOrLoadRenderTexture()
         {
+            const int rtWidth = 720;
+            const int rtHeight = 1312;
             string rtPath = RenderTexturesDir + "/ARStageRT.renderTexture";
             RenderTexture existing = AssetDatabase.LoadAssetAtPath<RenderTexture>(rtPath);
-            if (existing != null) return existing;
-            RenderTexture rt = new RenderTexture(720, 960, 24, RenderTextureFormat.ARGB32)
+            if (existing != null)
+            {
+                if (existing.width == rtWidth && existing.height == rtHeight) return existing;
+                AssetDatabase.DeleteAsset(rtPath);
+            }
+            RenderTexture rt = new RenderTexture(rtWidth, rtHeight, 24, RenderTextureFormat.ARGB32)
             {
                 name = "ARStageRT",
                 antiAliasing = 4

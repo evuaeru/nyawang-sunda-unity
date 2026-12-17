@@ -1,7 +1,9 @@
 {
   "dependencies": {
+    "com.ptc.vuforia.engine": "https://github.com/mcloots/vuforia_package_11.4.4.git#11.4.4",
     "com.unity.2d.sprite": "1.0.0",
     "com.unity.multiplayer.center": "1.0.1",
+    "com.unity.test-framework": "1.6.0",
     "com.unity.ugui": "2.0.0",
     "com.unity.modules.accessibility": "1.0.0",
     "com.unity.modules.adaptiveperformance": "1.0.0",

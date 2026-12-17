@@ -126,16 +126,34 @@ namespace NyawangSunda.UI
         private void OnEnable()
         {
             if (lockedToastRoot != null) lockedToastRoot.SetActive(false);
+            _activeCategory = CulturalCategory.Senjata;
+            UpdateTabVisuals();
+            if (scrollRect != null)
+            {
+                if (scrollRect.content != null) LayoutRebuilder.ForceRebuildLayoutImmediate(scrollRect.content);
+                scrollRect.verticalNormalizedPosition = 1f;
+            }
             if (_entranceCo != null) StopCoroutine(_entranceCo);
             _entranceCo = StartCoroutine(PlayCardsEntrance());
         }
 
         private void OnDisable()
         {
-            if (_toastCo != null) StopCoroutine(_toastCo);
-            if (_scrollCo != null) StopCoroutine(_scrollCo);
-            if (_entranceCo != null) StopCoroutine(_entranceCo);
+            StopAllCoroutines();
+            _toastCo = null;
+            _scrollCo = null;
+            _entranceCo = null;
             if (lockedToastRoot != null) lockedToastRoot.SetActive(false);
+            if (cardSlots != null)
+            {
+                for (int i = 0; i < cardSlots.Length; i++)
+                {
+                    if (cardSlots[i] == null) continue;
+                    CanvasGroup cg = cardSlots[i].GetComponent<CanvasGroup>();
+                    if (cg != null) cg.alpha = 1f;
+                    cardSlots[i].transform.localScale = Vector3.one;
+                }
+            }
         }
 
         public void SetData(List<CulturalItemData> items, Func<string, bool> unlockedLookup)
@@ -185,7 +203,9 @@ namespace NyawangSunda.UI
 
         private void HandleScrollSpy(Vector2 pos)
         {
-            if (_scrollCo != null || cardSlots == null || cardSlots.Length < 12) return;
+            if (_scrollCo != null || !gameObject.activeInHierarchy || cardSlots == null || cardSlots.Length < 12) return;
+            if (scrollRect == null || scrollRect.content == null || scrollRect.viewport == null) return;
+            if (scrollRect.content.rect.height <= scrollRect.viewport.rect.height + 1f) return;
 
             CulturalCategory inferred = pos.y > 0.72f
                 ? CulturalCategory.Senjata
@@ -281,6 +301,11 @@ namespace NyawangSunda.UI
                     bool unlocked = item != null && _isUnlockedLookup != null && _isUnlockedLookup(item.id);
                     cardSlots[i].Bind(item, unlocked, HandleCardClicked);
                 }
+            }
+
+            if (scrollRect != null && scrollRect.content != null && gameObject.activeInHierarchy)
+            {
+                LayoutRebuilder.ForceRebuildLayoutImmediate(scrollRect.content);
             }
         }
 

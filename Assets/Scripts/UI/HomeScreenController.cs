@@ -109,7 +109,25 @@ namespace NyawangSunda.UI
 
         private void OnDisable()
         {
-            if (_entranceCo != null) StopCoroutine(_entranceCo);
+            StopAllCoroutines();
+            _entranceCo = null;
+            ResetEntranceContainer(heroContainer);
+            ResetEntranceContainer(ctaContainer);
+            if (ctaContainer != null && ctaContainer.parent != null)
+            {
+                Transform shadowTr = ctaContainer.parent.Find("CTA_Shadow");
+                if (shadowTr != null) ResetEntranceContainer(shadowTr.GetComponent<RectTransform>());
+            }
+            ResetEntranceContainer(menuRowContainer);
+            ResetEntranceContainer(sorotanSectionContainer);
+        }
+
+        private static void ResetEntranceContainer(RectTransform rt)
+        {
+            if (rt == null) return;
+            CanvasGroup cg = rt.GetComponent<CanvasGroup>();
+            if (cg != null) cg.alpha = 1f;
+            rt.localScale = Vector3.one;
         }
 
         private IEnumerator PlayStaggeredEntrance()
@@ -117,7 +135,15 @@ namespace NyawangSunda.UI
             if (heroContainer != null)
                 StartCoroutine(NyawangUIAnimator.AnimateFadeSlide(null, NyawangUIAnimator.EnsureCanvasGroup(heroContainer.gameObject), 0f, 1f, Vector2.zero, Vector2.zero, 0.25f, 0f));
             if (ctaContainer != null)
-                StartCoroutine(NyawangUIAnimator.AnimateScaleFade(ctaContainer, NyawangUIAnimator.EnsureCanvasGroup(ctaContainer.gameObject), 0.96f, 1f, 0f, 1f, 0.28f, 0.04f, true));
+            {
+                StartCoroutine(NyawangUIAnimator.AnimateFadeSlide(null, NyawangUIAnimator.EnsureCanvasGroup(ctaContainer.gameObject), 0f, 1f, Vector2.zero, Vector2.zero, 0.28f, 0.04f));
+                if (ctaContainer.parent != null)
+                {
+                    Transform shadowTr = ctaContainer.parent.Find("CTA_Shadow");
+                    if (shadowTr != null)
+                        StartCoroutine(NyawangUIAnimator.AnimateFadeSlide(null, NyawangUIAnimator.EnsureCanvasGroup(shadowTr.gameObject), 0f, 1f, Vector2.zero, Vector2.zero, 0.28f, 0.04f));
+                }
+            }
             if (menuRowContainer != null)
                 StartCoroutine(NyawangUIAnimator.AnimateScaleFade(menuRowContainer, NyawangUIAnimator.EnsureCanvasGroup(menuRowContainer.gameObject), 0.96f, 1f, 0f, 1f, 0.28f, 0.09f, true));
             if (sorotanSectionContainer != null)

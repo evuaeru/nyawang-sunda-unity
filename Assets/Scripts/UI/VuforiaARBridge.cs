@@ -1,0 +1,330 @@
+using System;
+using System.Collections.Generic;
+using NyawangSunda.Data;
+using UnityEngine;
+using Vuforia;
+
+namespace NyawangSunda.UI
+{
+    /// <summary>
+    /// Coordinates Vuforia Engine 11 lifecycle cleanly without blocking IMGUI error windows.
+    /// Supports delayed initialization so the camera opens only on the CameraAR screen,
+    /// and notifies CameraARController when Vuforia is active or needs fallback.
+    /// </summary>
+    public sealed class VuforiaARBridge : MonoBehaviour
+    {
+        [SerializeField] private Camera arCamera;
+        [SerializeField] private VuforiaBehaviour vuforiaBehaviour;
+        [SerializeField] private Transform targetsRoot;
+
+        private readonly List<CulturalItemData> _catalogItems = new List<CulturalItemData>();
+        private readonly Dictionary<ObserverBehaviour, CulturalItemData> _observerToItem = new Dictionary<ObserverBehaviour, CulturalItemData>();
+        private readonly List<Texture2D> _runtimeTargetTextures = new List<Texture2D>();
+
+        private bool _eventsHooked;
+        private bool _targetsCreated;
+        private bool _arActiveRequested;
+        private bool _loggedNoKeyNotice;
+
+        public bool IsVuforiaInitialized => VuforiaApplication.Instance != null && VuforiaApplication.Instance.IsInitialized;
+        public bool IsVuforiaRunning => VuforiaApplication.Instance != null && VuforiaApplication.Instance.IsRunning;
+        public string LastErrorMessage { get; private set; } = string.Empty;
+
+        public event Action OnARReady;
+        public event Action<string> OnARFailed;
+        public event Action<CulturalItemData> OnTargetRecognized;
+
+        public void Configure(Camera cam, VuforiaBehaviour behaviour, Transform targetParent)
+        {
+            arCamera = cam;
+            vuforiaBehaviour = behaviour;
+            targetsRoot = targetParent;
+        }
+
+        public void SetCatalogItems(List<CulturalItemData> items)
+        {
+            _catalogItems.Clear();
+            if (items != null) _catalogItems.AddRange(items);
+        }
+
+        private void Awake()
+        {
+            if (arCamera == null) arCamera = GetComponent<Camera>();
+            if (vuforiaBehaviour == null) vuforiaBehaviour = GetComponent<VuforiaBehaviour>();
+            HookVuforiaEvents();
+
+            if (vuforiaBehaviour != null && !_arActiveRequested)
+            {
+                vuforiaBehaviour.enabled = false;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            UnhookVuforiaEvents();
+            ClearRuntimeTargets();
+        }
+
+        private void HookVuforiaEvents()
+        {
+            if (_eventsHooked || VuforiaApplication.Instance == null) return;
+            VuforiaApplication.Instance.OnVuforiaInitialized += HandleVuforiaInitialized;
+            VuforiaApplication.Instance.OnVuforiaStarted += HandleVuforiaStarted;
+            VuforiaApplication.Instance.OnVuforiaError += HandleVuforiaError;
+            _eventsHooked = true;
+        }
+
+        private void UnhookVuforiaEvents()
+        {
+            if (!_eventsHooked || VuforiaApplication.Instance == null) return;
+            VuforiaApplication.Instance.OnVuforiaInitialized -= HandleVuforiaInitialized;
+            VuforiaApplication.Instance.OnVuforiaStarted -= HandleVuforiaStarted;
+            VuforiaApplication.Instance.OnVuforiaError -= HandleVuforiaError;
+            _eventsHooked = false;
+        }
+
+        public bool HasConfiguredLicenseKey()
+        {
+            try
+            {
+                VuforiaConfiguration cfg = VuforiaConfiguration.Instance;
+                return cfg != null && !string.IsNullOrWhiteSpace(cfg.Vuforia.LicenseKey);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public void SetEditorWebcamDevice(string deviceName)
+        {
+#if UNITY_EDITOR
+            try
+            {
+                VuforiaConfiguration cfg = VuforiaConfiguration.Instance;
+                if (cfg != null && cfg.WebCam != null)
+                {
+                    cfg.WebCam.DeviceNameSetInEditor = deviceName ?? string.Empty;
+                }
+            }
+            catch
+            {
+                // Ignore if configuration unavailable
+            }
+#endif
+        }
+
+        public void SetEditorPlayMode(PlayModeType mode)
+        {
+            try
+            {
+                VuforiaConfiguration cfg = VuforiaConfiguration.Instance;
+                if (cfg != null && cfg.PlayMode != null)
+                {
+                    cfg.PlayMode.PlayModeType = mode;
+                }
+            }
+            catch
+            {
+                // Ignore if configuration unavailable
+            }
+        }
+
+        public void ActivateAR()
+        {
+            _arActiveRequested = true;
+            LastErrorMessage = string.Empty;
+            HookVuforiaEvents();
+
+            if (arCamera == null) arCamera = GetComponent<Camera>();
+            if (vuforiaBehaviour == null) vuforiaBehaviour = GetComponent<VuforiaBehaviour>();
+
+            if (VuforiaApplication.Instance == null || vuforiaBehaviour == null)
+            {
+                LastErrorMessage = "VuforiaBehaviour tidak ditemukan.";
+                _arActiveRequested = false;
+                OnARFailed?.Invoke(LastErrorMessage);
+                return;
+            }
+
+            try
+            {
+                vuforiaBehaviour.enabled = true;
+                if (!VuforiaApplication.Instance.IsInitialized)
+                {
+                    // Vuforia 11 initializes cleanly via LicenseKey or built-in UfoLicenseKey;
+                    // runtime instant ImageTargets still check HasConfiguredLicenseKey() before buffer creation.
+                    VuforiaApplication.Instance.Initialize();
+                }
+                else if (VuforiaApplication.Instance.IsRunning)
+                {
+                    HandleVuforiaStarted();
+                }
+            }
+            catch (Exception ex)
+            {
+                LastErrorMessage = ex.Message;
+                DeactivateAR();
+                OnARFailed?.Invoke(LastErrorMessage);
+            }
+        }
+
+        public void DeactivateAR()
+        {
+            _arActiveRequested = false;
+            if (vuforiaBehaviour != null)
+            {
+                vuforiaBehaviour.enabled = false;
+            }
+
+            try
+            {
+                if (VuforiaApplication.Instance != null && VuforiaApplication.Instance.IsInitialized)
+                {
+                    VuforiaApplication.Instance.Deinit();
+                }
+            }
+            catch
+            {
+                // Safe cleanup
+            }
+            _targetsCreated = false;
+        }
+
+        private void HandleVuforiaInitialized(VuforiaInitError error)
+        {
+            if (!_arActiveRequested) return;
+
+            if (error != VuforiaInitError.NONE)
+            {
+                LastErrorMessage = "Vuforia init: " + error;
+                Debug.LogWarning("[VuforiaARBridge] " + LastErrorMessage);
+                DeactivateAR();
+                OnARFailed?.Invoke(LastErrorMessage);
+            }
+        }
+
+        private void HandleVuforiaError(VuforiaEngineError error)
+        {
+            if (!_arActiveRequested) return;
+            LastErrorMessage = "Vuforia runtime: " + error;
+            Debug.LogWarning("[VuforiaARBridge] " + LastErrorMessage);
+            DeactivateAR();
+            OnARFailed?.Invoke(LastErrorMessage);
+        }
+
+        private void HandleVuforiaStarted()
+        {
+            if (!_arActiveRequested) return;
+            EnsureInstantImageTargets();
+            OnARReady?.Invoke();
+        }
+
+        private void EnsureInstantImageTargets()
+        {
+            if (_targetsCreated || VuforiaBehaviour.Instance == null || VuforiaBehaviour.Instance.ObserverFactory == null)
+                return;
+
+            if (!HasConfiguredLicenseKey())
+            {
+                if (!_loggedNoKeyNotice)
+                {
+                    _loggedNoKeyNotice = true;
+                    Debug.Log("[VuforiaARBridge] Vuforia aktif; runtime instant ImageTarget dilewati karena LicenseKey kosong (simulasi kartu tetap tersedia).");
+                }
+                return;
+            }
+
+            _targetsCreated = true;
+
+            for (int i = 0; i < _catalogItems.Count; i++)
+            {
+                CulturalItemData item = _catalogItems[i];
+                if (item == null || item.unlockedSprite == null) continue;
+
+                try
+                {
+                    Texture2D readableTex = ExtractReadableTexture(item.unlockedSprite);
+                    if (readableTex == null) continue;
+                    _runtimeTargetTextures.Add(readableTex);
+
+                    ImageTargetBehaviour target = VuforiaBehaviour.Instance.ObserverFactory.CreateImageTarget(
+                        readableTex,
+                        0.10f,
+                        "Card_" + item.id);
+
+                    if (target != null)
+                    {
+                        if (targetsRoot != null)
+                        {
+                            target.transform.SetParent(targetsRoot, false);
+                        }
+                        _observerToItem[target] = item;
+                        target.OnTargetStatusChanged += HandleTargetStatusChanged;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[VuforiaARBridge] Skip target {item.id}: {ex.Message}");
+                }
+            }
+        }
+
+        private void HandleTargetStatusChanged(ObserverBehaviour behaviour, TargetStatus status)
+        {
+            if (!_arActiveRequested || behaviour == null) return;
+            if (status.Status == Status.TRACKED || status.Status == Status.EXTENDED_TRACKED)
+            {
+                if (_observerToItem.TryGetValue(behaviour, out CulturalItemData item) && item != null)
+                {
+                    OnTargetRecognized?.Invoke(item);
+                }
+            }
+        }
+
+        private void ClearRuntimeTargets()
+        {
+            foreach (KeyValuePair<ObserverBehaviour, CulturalItemData> kvp in _observerToItem)
+            {
+                if (kvp.Key != null)
+                {
+                    kvp.Key.OnTargetStatusChanged -= HandleTargetStatusChanged;
+                    Destroy(kvp.Key.gameObject);
+                }
+            }
+            _observerToItem.Clear();
+
+            for (int i = 0; i < _runtimeTargetTextures.Count; i++)
+            {
+                if (_runtimeTargetTextures[i] != null) Destroy(_runtimeTargetTextures[i]);
+            }
+            _runtimeTargetTextures.Clear();
+            _targetsCreated = false;
+        }
+
+        private static Texture2D ExtractReadableTexture(Sprite sprite)
+        {
+            if (sprite == null || sprite.texture == null) return null;
+            Texture2D src = sprite.texture;
+            Rect r = sprite.textureRect;
+            int w = Mathf.Min(1024, Mathf.RoundToInt(r.width));
+            int h = Mathf.Min(1024, Mathf.RoundToInt(r.height));
+            if (w <= 8 || h <= 8 || src.width <= 0 || src.height <= 0) return null;
+
+            RenderTexture tmp = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+            RenderTexture prev = RenderTexture.active;
+            Vector2 scale = new Vector2(r.width / src.width, r.height / src.height);
+            Vector2 offset = new Vector2(r.x / src.width, r.y / src.height);
+            Graphics.Blit(src, tmp, scale, offset);
+            RenderTexture.active = tmp;
+
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            tex.Apply();
+
+            RenderTexture.active = prev;
+            RenderTexture.ReleaseTemporary(tmp);
+            return tex;
+        }
+    }
+}

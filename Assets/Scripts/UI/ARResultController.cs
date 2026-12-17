@@ -54,7 +54,10 @@ namespace NyawangSunda.UI
         private float _yawAngle;
         private float _pitchAngle = 8f;
         private float _targetArrowZ;
+        private float _suppressClickUntilTime;
+        private bool _pendingPopIn;
         private Coroutine _popInCo;
+        private Coroutine _hintFadeCo;
 
         public bool IsSheetExpanded => _isExpanded;
 
@@ -136,9 +139,34 @@ namespace NyawangSunda.UI
             }
         }
 
+        private void OnEnable()
+        {
+            if (_pendingPopIn)
+            {
+                _pendingPopIn = false;
+                if (infoScrollRect != null)
+                {
+                    if (infoScrollRect.content != null)
+                    {
+                        LayoutRebuilder.ForceRebuildLayoutImmediate(infoScrollRect.content);
+                    }
+                    infoScrollRect.verticalNormalizedPosition = 1f;
+                }
+                if (modelSpinRoot != null)
+                {
+                    if (_popInCo != null) StopCoroutine(_popInCo);
+                    _popInCo = StartCoroutine(PopIn3DModel());
+                }
+            }
+        }
+
         private void OnDisable()
         {
-            if (_popInCo != null) StopCoroutine(_popInCo);
+            StopAllCoroutines();
+            _popInCo = null;
+            _hintFadeCo = null;
+            _pendingPopIn = false;
+            if (modelSpinRoot != null) modelSpinRoot.localScale = Vector3.one;
         }
 
         public void ShowItem(CulturalItemData item, bool studioPreviewMode)
@@ -183,6 +211,11 @@ namespace NyawangSunda.UI
 
             ResetRotation();
             _userHasRotated = false;
+            if (_hintFadeCo != null)
+            {
+                StopCoroutine(_hintFadeCo);
+                _hintFadeCo = null;
+            }
             if (rotateHintOverlay != null)
             {
                 rotateHintOverlay.SetActive(true);
@@ -193,8 +226,13 @@ namespace NyawangSunda.UI
 
             if (modelSpinRoot != null && gameObject.activeInHierarchy)
             {
+                _pendingPopIn = false;
                 if (_popInCo != null) StopCoroutine(_popInCo);
                 _popInCo = StartCoroutine(PopIn3DModel());
+            }
+            else
+            {
+                _pendingPopIn = true;
             }
         }
 
@@ -215,7 +253,7 @@ namespace NyawangSunda.UI
 
         private void HandleHeaderTap()
         {
-            if (_isDraggingSheet) return;
+            if (_isDraggingSheet || Time.unscaledTime < _suppressClickUntilTime) return;
             SetSheetExpanded(!_isExpanded, false);
         }
 
@@ -243,6 +281,7 @@ namespace NyawangSunda.UI
         private void HandleSheetDragEnd(float totalDeltaY)
         {
             _isDraggingSheet = false;
+            _suppressClickUntilTime = Time.unscaledTime + 0.12f;
             bool expand = Mathf.Abs(totalDeltaY) > 28f
                 ? totalDeltaY > 0f
                 : _currentSheetHeight > (CollapsedSheetHeight + ExpandedSheetHeight) * 0.5f;
@@ -301,7 +340,8 @@ namespace NyawangSunda.UI
                 _userHasRotated = true;
                 if (rotateHintOverlay != null && gameObject.activeInHierarchy)
                 {
-                    StartCoroutine(FadeOutHintBar());
+                    if (_hintFadeCo != null) StopCoroutine(_hintFadeCo);
+                    _hintFadeCo = StartCoroutine(FadeOutHintBar());
                 }
             }
             ApplyStageRotation();
@@ -359,58 +399,6 @@ namespace NyawangSunda.UI
         {
             if (modelSpinRoot == null) return;
             modelSpinRoot.localRotation = Quaternion.Euler(_pitchAngle, _yawAngle, 0f);
-        }
-    }
-
-    public sealed class ARStageDragHandler : MonoBehaviour, IDragHandler, IPointerDownHandler
-    {
-        public event Action<Vector2> OnDragged;
-        public event Action OnDoubleTapped;
-
-        private float _lastTapTime = -10f;
-
-        public void OnPointerDown(PointerEventData eventData)
-        {
-            float now = Time.unscaledTime;
-            if (now - _lastTapTime < 0.28f)
-            {
-                OnDoubleTapped?.Invoke();
-                _lastTapTime = -10f;
-            }
-            else
-            {
-                _lastTapTime = now;
-            }
-        }
-
-        public void OnDrag(PointerEventData eventData)
-        {
-            OnDragged?.Invoke(eventData.delta);
-        }
-    }
-
-    public sealed class ARSheetDragHandler : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler
-    {
-        public event Action<float> OnDragBegin;
-        public event Action<float> OnDragging;
-        public event Action<float> OnDragEnd;
-
-        private float _startY;
-
-        public void OnBeginDrag(PointerEventData eventData)
-        {
-            _startY = eventData.position.y;
-            OnDragBegin?.Invoke(_startY);
-        }
-
-        public void OnDrag(PointerEventData eventData)
-        {
-            OnDragging?.Invoke(eventData.position.y);
-        }
-
-        public void OnEndDrag(PointerEventData eventData)
-        {
-            OnDragEnd?.Invoke(eventData.position.y - _startY);
         }
     }
 }

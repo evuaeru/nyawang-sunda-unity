@@ -15,6 +15,8 @@ namespace NyawangSunda.UI
 
         public event Action OnCloseRequested;
 
+        public bool IsOpen => gameObject.activeSelf && !_isClosing;
+
         private Coroutine _animCo;
         private bool _isClosing;
 
@@ -45,6 +47,20 @@ namespace NyawangSunda.UI
 
             if (_animCo != null) StopCoroutine(_animCo);
             _animCo = StartCoroutine(ShowRoutine());
+        }
+
+        public void HideImmediate()
+        {
+            if (_animCo != null)
+            {
+                StopCoroutine(_animCo);
+                _animCo = null;
+            }
+            StopAllCoroutines();
+            _isClosing = false;
+            if (backdropGroup != null) backdropGroup.alpha = 0f;
+            if (cardRect != null) cardRect.anchoredPosition = new Vector2(0f, -640f);
+            gameObject.SetActive(false);
         }
 
         public void HideAnimated(Action onHidden = null)
