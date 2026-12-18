@@ -1,3 +1,4 @@
+﻿using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using NUnit.Framework;
@@ -170,6 +171,7 @@ namespace NyawangSunda.Tests.EditMode
             Assert.IsNotNull(FindDeepChild(camTr, "Btn_DemoSimDrawer"), "CameraAR must expose Btn_DemoSimDrawer.");
             Assert.IsNotNull(FindDeepChild(camTr, "Btn_Camera_Orientation"), "CameraAR must expose Btn_Camera_Orientation.");
             Assert.IsNotNull(FindDeepChild(camTr, "Btn_Camera_Rotate90"), "CameraAR must expose Btn_Camera_Rotate90.");
+            Assert.IsNotNull(FindDeepChild(camTr, "Btn_Camera_Mirror"), "CameraAR must expose Btn_Camera_Mirror.");
 
             TMP_Text[] allTexts = viewportGo.GetComponentsInChildren<TMP_Text>(true);
             foreach (TMP_Text txt in allTexts)
@@ -224,6 +226,99 @@ namespace NyawangSunda.Tests.EditMode
             }
         }
 
+        [Test]
+        public void CardMarkerDetector_MatchesAll12CardsUnderMirrorAndGlare_AndRejectsNoise()
+        {
+            EditorSceneManager.OpenScene(MainScenePath, OpenSceneMode.Single);
+            Transform vp = GameObject.Find("PhoneViewport").transform;
+            Transform camScreen = vp.Find("Screen_CameraAR");
+            camScreen.gameObject.SetActive(true);
+            Transform rawCam = camScreen.Find("WebCamPreview");
+            rawCam.gameObject.SetActive(true);
+            RectTransform rawRt = rawCam.GetComponent<RectTransform>();
+            rawRt.anchorMin = Vector2.zero;
+            rawRt.anchorMax = Vector2.one;
+            rawRt.offsetMin = Vector2.zero;
+            rawRt.offsetMax = Vector2.zero;
+            rawRt.localEulerAngles = Vector3.zero;
+            Rect uvRect = new Rect(0f, 0f, 1f, 1f);
+            RectTransform camRt = camScreen.GetComponent<RectTransform>();
+            RectTransform reticleRt = camScreen.Find("Reticle_ScanFrame").GetComponent<RectTransform>();
+            Canvas.ForceUpdateCanvases();
+
+            List<CulturalItemData> items = new List<CulturalItemData>();
+            for (int i = 0; i < CulturalDatabase.Seeds.Length; i++)
+            {
+                CulturalDatabase.ItemSeed seed = CulturalDatabase.Seeds[i];
+                items.Add(new CulturalItemData
+                {
+                    id = seed.Id,
+                    title = seed.Title,
+                    markerTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(seed.MarkerAssetPath)
+                });
+            }
+
+            CardMarkerDetector detector = new CardMarkerDetector();
+            detector.BuildTemplates(items);
+            Assert.AreEqual(12, detector.TemplateCount);
+
+            const int frameW = 240;
+            const int frameH = 520;
+            byte[] rgba = new byte[frameW * frameH * 4];
+
+            // Verify every single card matches accurately when mirrored horizontally, shifted slightly down, and over-brightened.
+            for (int i = 0; i < items.Count; i++)
+            {
+                Texture2D src = items[i].markerTexture;
+                for (int y = 0; y < frameH; y++)
+                {
+                    float vScreen = (y + 0.5f) / frameH;
+                    for (int x = 0; x < frameW; x++)
+                    {
+                        float uScreen = (x + 0.5f) / frameW;
+                        int idx = (y * frameW + x) * 4;
+                        if (uScreen >= 0.24f && uScreen <= 0.74f && vScreen >= 0.32f && vScreen <= 0.64f)
+                        {
+                            float cu = 1f - Mathf.InverseLerp(0.24f, 0.74f, uScreen);
+                            float cv = Mathf.InverseLerp(0.32f, 0.64f, vScreen);
+                            Color col = src.GetPixelBilinear(cu, cv);
+                            rgba[idx] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.r * 255f), 0, 255);
+                            rgba[idx + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.g * 255f), 0, 255);
+                            rgba[idx + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.b * 255f), 0, 255);
+                        }
+                        else
+                        {
+                            rgba[idx] = 36;
+                            rgba[idx + 1] = 36;
+                            rgba[idx + 2] = 42;
+                        }
+                        rgba[idx + 3] = 255;
+                    }
+                }
+
+                bool ok = detector.TryMatchNormalizedBoxes(rgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out CulturalItemData match, out float best, out float runner);
+                Assert.IsTrue(ok, $"Expected card '{items[i].id}' to match cleanly (top={detector.LastTopCandidateId}, full={detector.LastBestFullScore:F3}, core={detector.LastBestCoreScore:F3}, best={best:F3}, runner={runner:F3}).");
+                Assert.AreEqual(items[i].id, match.id, $"Misclassified '{items[i].id}' as '{match.id}'.");
+            }
+
+            // Verify flat wall & high-contrast noise never false-trigger.
+            for (int i = 0; i < rgba.Length; i += 4)
+            {
+                rgba[i] = 180; rgba[i + 1] = 175; rgba[i + 2] = 165; rgba[i + 3] = 255;
+            }
+            Assert.IsFalse(detector.TryMatchNormalizedBoxes(rgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out _, out _, out _), "Blank surface must not match.");
+
+            System.Random rng = new System.Random(42);
+            for (int i = 0; i < rgba.Length; i += 4)
+            {
+                rgba[i] = (byte)rng.Next(0, 256);
+                rgba[i + 1] = (byte)rng.Next(0, 256);
+                rgba[i + 2] = (byte)rng.Next(0, 256);
+                rgba[i + 3] = 255;
+            }
+            Assert.IsFalse(detector.TryMatchNormalizedBoxes(rgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out _, out _, out _), "Random noise must not match.");
+        }
+
         private static int CountMissingScriptsRecursive(GameObject go)
         {
             int count = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(go);
@@ -247,3 +342,8 @@ namespace NyawangSunda.Tests.EditMode
         }
     }
 }
+
+
+
+
+

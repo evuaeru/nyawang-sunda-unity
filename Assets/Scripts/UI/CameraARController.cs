@@ -32,6 +32,8 @@ namespace NyawangSunda.UI
         [SerializeField] private Button orientationModeButton;
         [SerializeField] private TMP_Text orientationModeLabel;
         [SerializeField] private Button rotateCorrectionButton;
+        [SerializeField] private Button mirrorToggleButton;
+        [SerializeField] private TMP_Text mirrorToggleLabel;
         [SerializeField] private GameObject simDrawerRoot;
         [SerializeField] private Button simDrawerCloseButton;
         [SerializeField] private Transform simListContainer;
@@ -41,9 +43,12 @@ namespace NyawangSunda.UI
         private readonly List<Button> _spawnedDrawerButtons = new List<Button>();
         private readonly List<int> _orderedNativeIndices = new List<int>();
         private readonly List<string> _orderedWebcamNames = new List<string>();
+        private readonly CardMarkerDetector _markerDetector = new CardMarkerDetector();
         private Func<string, bool> _isUnlockedLookup;
         private NativeDirectShowCamera _nativeCamera;
         private WebCamTexture _webCam;
+        private byte[] _webcamRgbaScratch;
+        private Color32[] _webcamPixelsScratch;
         private bool _usingWebcam;
         private bool _usingNativeDirectShow;
         private bool _usingVuforia;
@@ -53,8 +58,13 @@ namespace NyawangSunda.UI
         private int _activeCameraCursor;
         private bool _preferFrontCamera;
         private bool _isMirroredHorizontally;
+        private bool _manualMirrorFix;
         private bool _lastStandbyState;
         private int _manualRotateOffsetQuarterTurns;
+        private float _nextMarkerScanTime;
+        private string _pendingMatchId;
+        private int _pendingMatchHits;
+        private float _lastMatchCandidateTime;
         private ViewportOrientationMode _cameraOrientationPref = ViewportOrientationMode.Auto;
         private bool _lastAppliedLandscape;
         private bool _isScanning;
@@ -128,6 +138,12 @@ namespace NyawangSunda.UI
             rotateCorrectionButton = rotBtn;
         }
 
+        public void ConfigureMirrorControl(Button mirrorBtn, TMP_Text mirrorLbl)
+        {
+            mirrorToggleButton = mirrorBtn;
+            mirrorToggleLabel = mirrorLbl;
+        }
+
         public void ConfigureARIntegration(Image rootBgImage, VuforiaARBridge bridge)
         {
             screenBackgroundImage = rootBgImage;
@@ -145,6 +161,7 @@ namespace NyawangSunda.UI
             if (simDrawerToggleButton != null) simDrawerToggleButton.onClick.AddListener(ToggleSimDrawer);
             if (orientationModeButton != null) orientationModeButton.onClick.AddListener(CycleOrientationMode);
             if (rotateCorrectionButton != null) rotateCorrectionButton.onClick.AddListener(CycleManualRotationOffset);
+            if (mirrorToggleButton != null) mirrorToggleButton.onClick.AddListener(ToggleManualMirror);
             if (simDrawerCloseButton != null) simDrawerCloseButton.onClick.AddListener(() => SetDrawerOpen(false));
 
             if (viewportFitter == null) viewportFitter = FindFirstObjectByType<ResponsiveViewportFitter>();
@@ -205,6 +222,11 @@ namespace NyawangSunda.UI
             _lastStandbyState = false;
             _preferFrontCamera = false;
             _isMirroredHorizontally = false;
+            _manualMirrorFix = false;
+            _pendingMatchId = null;
+            _pendingMatchHits = 0;
+            _nextMarkerScanTime = Time.unscaledTime + 0.35f;
+            if (reticleImage != null) reticleImage.color = Color.white;
             SetDrawerOpen(false, true);
             if (utilityButton != null) utilityButton.transform.localRotation = Quaternion.identity;
 
@@ -300,11 +322,134 @@ namespace NyawangSunda.UI
                 if (_receivedValidFrame)
                 {
                     UpdateCameraPreviewTransform();
+                    RunLiveMarkerDetectionTick();
                 }
             }
             else if (_usingWebcam && _receivedValidFrame && _webCam != null)
             {
                 UpdateCameraPreviewTransform();
+                if (!_usingVuforia)
+                {
+                    RunLiveMarkerDetectionTick();
+                }
+            }
+        }
+
+        private void RunLiveMarkerDetectionTick()
+        {
+            if (_isScanning || _items.Count == 0 || reticleImage == null || cameraRawImage == null)
+            {
+                return;
+            }
+            if (simDrawerRoot != null && simDrawerRoot.activeSelf)
+            {
+                return;
+            }
+            if (_usingNativeDirectShow && _nativeCamera != null && _nativeCamera.IsLikelyStandby)
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if (now < _nextMarkerScanTime)
+            {
+                return;
+            }
+            _nextMarkerScanTime = now + 0.16f;
+
+            if (_markerDetector.TemplateCount == 0)
+            {
+                _markerDetector.BuildTemplates(_items);
+            }
+            if (_markerDetector.TemplateCount == 0)
+            {
+                return;
+            }
+
+            byte[] buffer = null;
+            int texW = 0;
+            int texH = 0;
+            if (_usingNativeDirectShow && _nativeCamera != null && _nativeCamera.IsOpen)
+            {
+                buffer = _nativeCamera.LatestRgbaBuffer;
+                texW = _nativeCamera.Width;
+                texH = _nativeCamera.Height;
+            }
+            else if (_usingWebcam && _webCam != null && _webCam.isPlaying && _webCam.width > 16 && _webCam.height > 16)
+            {
+                texW = _webCam.width;
+                texH = _webCam.height;
+                int pixelCount = texW * texH;
+                if (_webcamPixelsScratch == null || _webcamPixelsScratch.Length != pixelCount)
+                {
+                    _webcamPixelsScratch = new Color32[pixelCount];
+                    _webcamRgbaScratch = new byte[pixelCount * 4];
+                }
+                _webCam.GetPixels32(_webcamPixelsScratch);
+                for (int p = 0; p < pixelCount; p++)
+                {
+                    Color32 c = _webcamPixelsScratch[p];
+                    int dst = p * 4;
+                    _webcamRgbaScratch[dst] = c.r;
+                    _webcamRgbaScratch[dst + 1] = c.g;
+                    _webcamRgbaScratch[dst + 2] = c.b;
+                    _webcamRgbaScratch[dst + 3] = 255;
+                }
+                buffer = _webcamRgbaScratch;
+            }
+
+            if (buffer == null || texW <= 16 || texH <= 16)
+            {
+                return;
+            }
+
+            if (_containerRt == null) _containerRt = GetComponent<RectTransform>();
+
+            bool matched = _markerDetector.TryMatchNormalizedBoxes(
+                buffer,
+                texW,
+                texH,
+                _containerRt,
+                reticleImage.rectTransform,
+                cameraRawImage.rectTransform,
+                cameraRawImage.uvRect,
+                out CulturalItemData match,
+                out _,
+                out _);
+
+            if (matched && match != null)
+            {
+                if (_pendingMatchId == match.id && (now - _lastMatchCandidateTime) < 0.85f)
+                {
+                    _pendingMatchHits++;
+                }
+                else
+                {
+                    _pendingMatchId = match.id;
+                    _pendingMatchHits = 1;
+                }
+                _lastMatchCandidateTime = now;
+
+                if (_pendingMatchHits >= 2)
+                {
+                    _pendingMatchHits = 0;
+                    _pendingMatchId = null;
+                    reticleImage.color = new Color32(0x3B, 0xD1, 0x6F, 0xFF);
+                    if (hintStatusText != null) hintStatusText.text = $"Terdeteksi: {match.title}!";
+                    TriggerSimulatedScan(match);
+                }
+                else
+                {
+                    reticleImage.color = new Color32(0xFF, 0xE1, 0x69, 0xFF);
+                    if (hintStatusText != null) hintStatusText.text = $"Mengunci kartu {match.title}...";
+                }
+            }
+            else if ((now - _lastMatchCandidateTime) > 0.55f && _pendingMatchHits > 0)
+            {
+                _pendingMatchHits = 0;
+                _pendingMatchId = null;
+                reticleImage.color = Color.white;
+                RefreshActiveCameraStatusHint();
             }
         }
 
@@ -313,6 +458,7 @@ namespace NyawangSunda.UI
             _items.Clear();
             if (items != null) _items.AddRange(items);
             _isUnlockedLookup = isUnlockedLookup;
+            _markerDetector.BuildTemplates(_items);
             if (vuforiaBridge != null) vuforiaBridge.SetCatalogItems(_items);
             RebuildSimDrawerList();
         }
@@ -823,9 +969,17 @@ namespace NyawangSunda.UI
             return "NyawangCamRotOffset_" + (string.IsNullOrEmpty(devName) ? "default" : devName);
         }
 
+        private string GetMirrorPrefKey(string devName)
+        {
+            return "NyawangCamMirrorFix_" + (string.IsNullOrEmpty(devName) ? "default" : devName);
+        }
+
         private void LoadSavedRotationOffsetForDevice(string devName)
         {
             _manualRotateOffsetQuarterTurns = PlayerPrefs.GetInt(GetRotationPrefKey(devName), 0) & 3;
+            int defaultMirror = (_usingNativeDirectShow && IsVirtualDeviceName(devName)) ? 1 : 0;
+            _manualMirrorFix = PlayerPrefs.GetInt(GetMirrorPrefKey(devName), defaultMirror) != 0;
+            UpdateMirrorButtonLabel();
         }
 
         private void HandleViewportOrientationChanged(bool isLandscape)
@@ -862,6 +1016,22 @@ namespace NyawangSunda.UI
             PlayerPrefs.Save();
             UpdateCameraPreviewTransform();
             RefreshActiveCameraStatusHint();
+        }
+
+        private void ToggleManualMirror()
+        {
+            _manualMirrorFix = !_manualMirrorFix;
+            PlayerPrefs.SetInt(GetMirrorPrefKey(_verifiedWebcamDevice), _manualMirrorFix ? 1 : 0);
+            PlayerPrefs.Save();
+            UpdateMirrorButtonLabel();
+            UpdateCameraPreviewTransform();
+        }
+
+        private void UpdateMirrorButtonLabel()
+        {
+            if (mirrorToggleLabel == null) return;
+            bool effectiveMirror = _isMirroredHorizontally ^ _manualMirrorFix;
+            mirrorToggleLabel.text = effectiveMirror ? "Flip*" : "Flip";
         }
 
         private void UpdateOrientationButtonLabel()
@@ -948,6 +1118,26 @@ namespace NyawangSunda.UI
                     rt.anchoredPosition = new Vector2(-188f, -46f);
                 }
                 rt.sizeDelta = new Vector2(44f, 31f);
+            }
+
+            if (mirrorToggleButton != null)
+            {
+                RectTransform rt = mirrorToggleButton.GetComponent<RectTransform>();
+                if (isLandscape)
+                {
+                    rt.anchorMin = new Vector2(0f, 0f);
+                    rt.anchorMax = new Vector2(0f, 0f);
+                    rt.pivot = new Vector2(0f, 0f);
+                    rt.anchoredPosition = new Vector2(242f, 18f);
+                }
+                else
+                {
+                    rt.anchorMin = new Vector2(1f, 1f);
+                    rt.anchorMax = new Vector2(1f, 1f);
+                    rt.pivot = new Vector2(1f, 1f);
+                    rt.anchoredPosition = new Vector2(-238f, -46f);
+                }
+                rt.sizeDelta = new Vector2(46f, 31f);
             }
 
             if (shutterButton != null)
@@ -1067,10 +1257,11 @@ namespace NyawangSunda.UI
             {
                 // vivo Virtual Camera delivers raw 1280x720 sideways (90 deg CW when holding phone Portrait):
                 // rotate 270 (= +90 deg CCW in Unity UI) so upright scene displays vertically in Portrait mode,
-                // and 0 deg in Landscape mode, plus optional user calibration offset.
+                // and apply horizontal mirror calibration so text renders non-mirrored.
                 int baseRot = (!viewportLandscape && IsVirtualDeviceName(_verifiedWebcamDevice)) ? 270 : 0;
                 int totalRot = (baseRot + _manualRotateOffsetQuarterTurns * 90) % 360;
-                ApplyPreviewGeometry(_nativeCamera.Width, _nativeCamera.Height, totalRot, false, _isMirroredHorizontally);
+                bool effectiveMirror = _isMirroredHorizontally ^ _manualMirrorFix;
+                ApplyPreviewGeometry(_nativeCamera.Width, _nativeCamera.Height, totalRot, false, effectiveMirror);
                 return;
             }
             if (_webCam == null || _webCam.width <= 16 || _webCam.height <= 16) return;
@@ -1080,7 +1271,8 @@ namespace NyawangSunda.UI
                 wcBaseRot = 270;
             }
             int wcTotalRot = (wcBaseRot + _manualRotateOffsetQuarterTurns * 90) % 360;
-            ApplyPreviewGeometry(_webCam.width, _webCam.height, wcTotalRot, _webCam.videoVerticallyMirrored, _isMirroredHorizontally);
+            bool wcMirror = _isMirroredHorizontally ^ _manualMirrorFix;
+            ApplyPreviewGeometry(_webCam.width, _webCam.height, wcTotalRot, _webCam.videoVerticallyMirrored, wcMirror);
         }
 
         private void ApplyPreviewGeometry(int texW, int texH, int rot, bool flipY, bool mirrorX)
@@ -1439,7 +1631,11 @@ namespace NyawangSunda.UI
                 yield return new WaitForSecondsRealtime(0.20f);
             }
 
-            if (reticleImage != null) reticleImage.rectTransform.localScale = Vector3.one;
+            if (reticleImage != null)
+            {
+                reticleImage.rectTransform.localScale = Vector3.one;
+                reticleImage.color = Color.white;
+            }
             _isScanning = false;
             OnCardScanned?.Invoke(item);
         }

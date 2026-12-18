@@ -913,6 +913,10 @@ namespace NyawangSunda.Editor
             Button btnRotate90 = CreateShapeButton("Btn_Camera_Rotate90", root.transform, ShapeCapsule, "90°", 10.5f, Color.white, new Color32(0x1D, 0x16, 0x13, 0xB8));
             SetTopRightRect(btnRotate90.GetComponent<RectTransform>(), 188f, 46f, 44f, 31f);
 
+            Button btnMirror = CreateShapeButton("Btn_Camera_Mirror", root.transform, ShapeCapsule, "Flip", 10.5f, Color.white, new Color32(0x1D, 0x16, 0x13, 0xB8));
+            SetTopRightRect(btnMirror.GetComponent<RectTransform>(), 238f, 46f, 46f, 31f);
+            TMP_Text mirrorLabel = btnMirror.GetComponentInChildren<TMP_Text>();
+
             // Simulasi Pilih Kartu Drawer
             GameObject simDrawer = CreateShapePanel("SimDrawer", root.transform, ShapeRounded15, new Color32(0x1D, 0x16, 0x13, 0xF2));
             RectTransform drawerRt = simDrawer.GetComponent<RectTransform>();
@@ -967,6 +971,7 @@ namespace NyawangSunda.Editor
             ctrl.ConfigureARIntegration(rootBgImg, arBridge);
             ctrl.ConfigureCameraSwitch(btnDemoDrawer);
             ctrl.ConfigureAdaptiveControls(viewportFitter, hintPillRt, btnOrientation, orientLabel, btnRotate90);
+            ctrl.ConfigureMirrorControl(btnMirror, mirrorLabel);
 
             return ctrl;
         }

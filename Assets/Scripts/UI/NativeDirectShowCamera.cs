@@ -68,6 +68,7 @@ namespace NyawangSunda.UI
         public string GetDeviceName(int index) =>
             (index >= 0 && index < _deviceNames.Count) ? _deviceNames[index] : string.Empty;
         public Texture2D OutputTexture => _texture;
+        public byte[] LatestRgbaBuffer => _stagingRgba;
         public int Width => _texture != null ? _texture.width : 0;
         public int Height => _texture != null ? _texture.height : 0;
         public bool IsLikelyStandby => _isLikelyStandby;
