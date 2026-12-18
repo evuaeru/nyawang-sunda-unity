@@ -157,15 +157,18 @@ namespace NyawangSunda.Tests.EditMode
 
             Transform tutorialTr = viewportGo.transform.Find("Overlay_Tutorial");
             Assert.IsNotNull(tutorialTr);
+            Transform dimOverlay = FindDeepChild(tutorialTr, "DimOverlay");
             Transform glowOuter = FindDeepChild(tutorialTr, "TooltipGlow");
-            Transform glowCore = FindDeepChild(tutorialTr, "TooltipGlowCore");
-            Assert.IsNotNull(glowOuter, "Tutorial tooltip must include TooltipGlow ambient halo.");
-            Assert.IsNotNull(glowCore, "Tutorial tooltip must include TooltipGlowCore ambient halo.");
-            Assert.AreEqual("Shape_AmbientGlow", glowOuter.GetComponent<Image>().sprite.name);
+            Assert.IsNotNull(dimOverlay, "Tutorial must use GPU SDF DimOverlay.");
+            Assert.IsNotNull(dimOverlay.GetComponent<Image>().material, "DimOverlay must use TutorialSpotlightMat material.");
+            Assert.IsNotNull(glowOuter, "Tutorial tooltip must include TooltipGlow soft ambient halo.");
+            Assert.IsNotNull(glowOuter.GetComponent<Image>().material, "TooltipGlow must use TutorialTooltipGlowMat GPU shader material.");
 
             Transform camTr = viewportGo.transform.Find("Screen_CameraAR");
             Assert.IsNotNull(camTr);
             Assert.IsNotNull(FindDeepChild(camTr, "Btn_DemoSimDrawer"), "CameraAR must expose Btn_DemoSimDrawer.");
+            Assert.IsNotNull(FindDeepChild(camTr, "Btn_Camera_Orientation"), "CameraAR must expose Btn_Camera_Orientation.");
+            Assert.IsNotNull(FindDeepChild(camTr, "Btn_Camera_Rotate90"), "CameraAR must expose Btn_Camera_Rotate90.");
 
             TMP_Text[] allTexts = viewportGo.GetComponentsInChildren<TMP_Text>(true);
             foreach (TMP_Text txt in allTexts)

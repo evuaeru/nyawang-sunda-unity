@@ -338,16 +338,35 @@ namespace NyawangSunda.Tests.PlayMode
                 arBridge.SetEditorPlayMode(prevPlayMode);
                 yield return null;
 
-                // Utility button must strictly Flip/Switch camera and NOT open SimDrawer
+                // Utility button must strictly switch rear/front camera (never fake mirror rear camera on single-device PC) and NOT open SimDrawer
                 Transform simDrawer = camTr.Find("SimDrawer");
-                bool prevMirror = camCtrl.IsMirroredHorizontally;
-                int prevCursor = camCtrl.ActiveCameraCursor;
+                bool beforeMirror = camCtrl.IsMirroredHorizontally;
                 Button utilityBtn = FindRequired<Button>(camTr, "Btn_Camera_Utility");
                 utilityBtn.onClick.Invoke();
                 yield return new WaitForSecondsRealtime(0.25f);
-                Assert.IsFalse(simDrawer.gameObject.activeSelf, "Btn_Camera_Utility must switch/flip camera rather than opening SimDrawer.");
-                Assert.IsTrue(camCtrl.IsMirroredHorizontally != prevMirror || camCtrl.ActiveCameraCursor != prevCursor,
-                    "Btn_Camera_Utility must flip camera orientation or switch active camera.");
+                Assert.IsFalse(simDrawer.gameObject.activeSelf, "Btn_Camera_Utility must switch camera rather than opening SimDrawer.");
+                if (WebCamTexture.devices != null && WebCamTexture.devices.Length <= 1)
+                {
+                    Assert.AreEqual(beforeMirror, camCtrl.IsMirroredHorizontally,
+                        "Single-camera PC must NOT fake camera switch by mirroring rear preview.");
+                }
+
+                // Orientation toggle adapts PhoneViewport + CameraAR layout between Portrait (412x917) and Landscape (917x412)
+                ResponsiveViewportFitter vpFitter = Object.FindFirstObjectByType<ResponsiveViewportFitter>();
+                Assert.IsNotNull(vpFitter);
+                Assert.IsFalse(vpFitter.IsLandscapeActive, "CameraAR must start in Portrait when Desktop screen is in Portrait default.");
+                Button orientBtn = FindRequired<Button>(camTr, "Btn_Camera_Orientation");
+                orientBtn.onClick.Invoke();
+                yield return null;
+                Assert.IsTrue(vpFitter.IsLandscapeActive, "Switching to Landscape orientation must adapt PhoneViewport to Landscape.");
+                RectTransform phoneVpRt = camTr.parent.GetComponent<RectTransform>();
+                Assert.AreEqual(917f, phoneVpRt.sizeDelta.x, 1f);
+                Assert.AreEqual(412f, phoneVpRt.sizeDelta.y, 1f);
+                // Switch back to Auto/Portrait cleanly
+                orientBtn.onClick.Invoke();
+                orientBtn.onClick.Invoke();
+                yield return null;
+                Assert.IsFalse(vpFitter.IsLandscapeActive);
 
                 // Open SimDrawer via top-right Demo button and click an item card -> must unlock and navigate to ARResult cleanly
                 Button demoDrawerBtn = FindRequired<Button>(camTr, "Btn_DemoSimDrawer");

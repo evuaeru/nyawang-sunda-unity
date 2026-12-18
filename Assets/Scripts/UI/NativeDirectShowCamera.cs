@@ -65,6 +65,8 @@ namespace NyawangSunda.UI
             (_currentDeviceIndex >= 0 && _currentDeviceIndex < _deviceNames.Count)
                 ? _deviceNames[_currentDeviceIndex]
                 : string.Empty;
+        public string GetDeviceName(int index) =>
+            (index >= 0 && index < _deviceNames.Count) ? _deviceNames[index] : string.Empty;
         public Texture2D OutputTexture => _texture;
         public int Width => _texture != null ? _texture.width : 0;
         public int Height => _texture != null ? _texture.height : 0;

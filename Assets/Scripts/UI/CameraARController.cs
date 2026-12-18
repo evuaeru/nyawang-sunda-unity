@@ -23,10 +23,15 @@ namespace NyawangSunda.UI
         [SerializeField] private RectTransform scanLineTransform;
         [SerializeField] private Image shutterFlashImage;
         [SerializeField] private TMP_Text hintStatusText;
+        [SerializeField] private RectTransform hintPillRect;
         [SerializeField] private VuforiaARBridge vuforiaBridge;
+        [SerializeField] private ResponsiveViewportFitter viewportFitter;
 
-        [Header("Camera Switch & Demo Card Selector")]
+        [Header("Camera Switch, Orientation & Demo Selector")]
         [SerializeField] private Button simDrawerToggleButton;
+        [SerializeField] private Button orientationModeButton;
+        [SerializeField] private TMP_Text orientationModeLabel;
+        [SerializeField] private Button rotateCorrectionButton;
         [SerializeField] private GameObject simDrawerRoot;
         [SerializeField] private Button simDrawerCloseButton;
         [SerializeField] private Transform simListContainer;
@@ -46,8 +51,12 @@ namespace NyawangSunda.UI
         private bool _receivedValidFrame;
         private string _verifiedWebcamDevice;
         private int _activeCameraCursor;
+        private bool _preferFrontCamera;
         private bool _isMirroredHorizontally;
         private bool _lastStandbyState;
+        private int _manualRotateOffsetQuarterTurns;
+        private ViewportOrientationMode _cameraOrientationPref = ViewportOrientationMode.Auto;
+        private bool _lastAppliedLandscape;
         private bool _isScanning;
         private int _nextCycleIndex;
         private Coroutine _cameraInitCo;
@@ -61,7 +70,9 @@ namespace NyawangSunda.UI
         public bool IsUsingVuforia => _usingVuforia;
         public bool IsProbingCamera => _cameraInitCo != null;
         public bool IsMirroredHorizontally => _isMirroredHorizontally;
+        public bool PreferFrontCamera => _preferFrontCamera;
         public int ActiveCameraCursor => _activeCameraCursor;
+        public int ManualRotationOffsetDegrees => _manualRotateOffsetQuarterTurns * 90;
 
         public event Action OnBackRequested;
         public event Action<CulturalItemData> OnCardScanned;
@@ -103,6 +114,20 @@ namespace NyawangSunda.UI
             simDrawerToggleButton = demoDrawerBtn;
         }
 
+        public void ConfigureAdaptiveControls(
+            ResponsiveViewportFitter fitter,
+            RectTransform hintPill,
+            Button orientBtn,
+            TMP_Text orientLabel,
+            Button rotBtn)
+        {
+            viewportFitter = fitter;
+            hintPillRect = hintPill;
+            orientationModeButton = orientBtn;
+            orientationModeLabel = orientLabel;
+            rotateCorrectionButton = rotBtn;
+        }
+
         public void ConfigureARIntegration(Image rootBgImage, VuforiaARBridge bridge)
         {
             screenBackgroundImage = rootBgImage;
@@ -118,7 +143,15 @@ namespace NyawangSunda.UI
             if (shutterButton != null) shutterButton.onClick.AddListener(HandleShutterClicked);
             if (utilityButton != null) utilityButton.onClick.AddListener(HandleFlipCameraClicked);
             if (simDrawerToggleButton != null) simDrawerToggleButton.onClick.AddListener(ToggleSimDrawer);
+            if (orientationModeButton != null) orientationModeButton.onClick.AddListener(CycleOrientationMode);
+            if (rotateCorrectionButton != null) rotateCorrectionButton.onClick.AddListener(CycleManualRotationOffset);
             if (simDrawerCloseButton != null) simDrawerCloseButton.onClick.AddListener(() => SetDrawerOpen(false));
+
+            if (viewportFitter == null) viewportFitter = FindFirstObjectByType<ResponsiveViewportFitter>();
+            if (viewportFitter != null)
+            {
+                viewportFitter.OnOrientationChanged += HandleViewportOrientationChanged;
+            }
 
             if (vuforiaBridge != null)
             {
@@ -130,6 +163,11 @@ namespace NyawangSunda.UI
 
         private void OnDestroy()
         {
+            if (viewportFitter != null)
+            {
+                viewportFitter.OnOrientationChanged -= HandleViewportOrientationChanged;
+            }
+
             if (vuforiaBridge != null)
             {
                 vuforiaBridge.OnARReady -= HandleVuforiaReady;
@@ -165,8 +203,27 @@ namespace NyawangSunda.UI
             _receivedValidFrame = false;
             _verifiedWebcamDevice = null;
             _lastStandbyState = false;
+            _preferFrontCamera = false;
+            _isMirroredHorizontally = false;
             SetDrawerOpen(false, true);
             if (utilityButton != null) utilityButton.transform.localRotation = Quaternion.identity;
+
+            if (Application.isMobilePlatform && !Application.isEditor)
+            {
+                Screen.autorotateToPortrait = true;
+                Screen.autorotateToPortraitUpsideDown = false;
+                Screen.autorotateToLandscapeLeft = true;
+                Screen.autorotateToLandscapeRight = true;
+                Screen.orientation = ScreenOrientation.AutoRotation;
+            }
+
+            if (viewportFitter == null) viewportFitter = FindFirstObjectByType<ResponsiveViewportFitter>();
+            if (viewportFitter != null)
+            {
+                viewportFitter.SetAllowLandscape(true, _cameraOrientationPref);
+            }
+            UpdateOrientationButtonLabel();
+            ApplyAdaptiveCameraLayout(viewportFitter != null && viewportFitter.IsLandscapeActive);
 
             if (shutterFlashImage != null)
             {
@@ -195,6 +252,17 @@ namespace NyawangSunda.UI
             StopWebcam();
             if (vuforiaBridge != null) vuforiaBridge.DeactivateAR();
             if (screenBackgroundImage != null) screenBackgroundImage.color = Color.black;
+
+            if (viewportFitter != null)
+            {
+                viewportFitter.SetAllowLandscape(false, ViewportOrientationMode.Portrait);
+                ApplyAdaptiveCameraLayout(false);
+            }
+
+            if (Application.isMobilePlatform && !Application.isEditor)
+            {
+                Screen.orientation = ScreenOrientation.Portrait;
+            }
         }
 
         private void Update()
@@ -426,7 +494,9 @@ namespace NyawangSunda.UI
                         _receivedValidFrame = true;
                         _verifiedWebcamDevice = devName;
                         _lastStandbyState = _nativeCamera.IsLikelyStandby;
-                        _isMirroredHorizontally = IsFrontDeviceName(devName);
+                        _preferFrontCamera = IsFrontDeviceName(devName);
+                        _isMirroredHorizontally = _preferFrontCamera;
+                        LoadSavedRotationOffsetForDevice(devName);
                         RevealNativeCameraPreview();
                         UpdateCameraPreviewTransform();
                         yield break;
@@ -528,7 +598,9 @@ namespace NyawangSunda.UI
                                 _verifiedWebcamDevice = devName;
                                 _usingWebcam = true;
                                 _receivedValidFrame = true;
-                                _isMirroredHorizontally = IsFrontDeviceName(devName);
+                                _preferFrontCamera = IsFrontFacingDevice(devName);
+                                _isMirroredHorizontally = _preferFrontCamera;
+                                LoadSavedRotationOffsetForDevice(devName);
                                 RevealWebcamPreview();
                                 UpdateCameraPreviewTransform();
                                 yield break;
@@ -582,8 +654,12 @@ namespace NyawangSunda.UI
                     updateFrames++;
                     if (updateFrames >= 2 && (HasNonBlackPixels(_webCam) || updateFrames >= 6))
                     {
+                        _verifiedWebcamDevice = devName;
                         _usingWebcam = true;
                         _receivedValidFrame = true;
+                        _preferFrontCamera = IsFrontFacingDevice(devName);
+                        _isMirroredHorizontally = _preferFrontCamera;
+                        LoadSavedRotationOffsetForDevice(devName);
                         RevealWebcamPreview();
                         UpdateCameraPreviewTransform();
                         yield break;
@@ -718,6 +794,233 @@ namespace NyawangSunda.UI
             RefreshActiveCameraStatusHint();
         }
 
+        private static bool IsFrontFacingDevice(string name)
+        {
+            if (IsFrontDeviceName(name)) return true;
+            try
+            {
+                WebCamDevice[] devs = WebCamTexture.devices;
+                if (devs != null)
+                {
+                    for (int i = 0; i < devs.Length; i++)
+                    {
+                        if (string.Equals(devs[i].name, name, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return devs[i].isFrontFacing;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore enumeration error
+            }
+            return false;
+        }
+
+        private string GetRotationPrefKey(string devName)
+        {
+            return "NyawangCamRotOffset_" + (string.IsNullOrEmpty(devName) ? "default" : devName);
+        }
+
+        private void LoadSavedRotationOffsetForDevice(string devName)
+        {
+            _manualRotateOffsetQuarterTurns = PlayerPrefs.GetInt(GetRotationPrefKey(devName), 0) & 3;
+        }
+
+        private void HandleViewportOrientationChanged(bool isLandscape)
+        {
+            ApplyAdaptiveCameraLayout(isLandscape);
+            UpdateCameraPreviewTransform();
+            RefreshActiveCameraStatusHint();
+        }
+
+        private void CycleOrientationMode()
+        {
+            if (_cameraOrientationPref == ViewportOrientationMode.Auto)
+                _cameraOrientationPref = ViewportOrientationMode.Landscape;
+            else if (_cameraOrientationPref == ViewportOrientationMode.Landscape)
+                _cameraOrientationPref = ViewportOrientationMode.Portrait;
+            else
+                _cameraOrientationPref = ViewportOrientationMode.Auto;
+
+            if (viewportFitter == null) viewportFitter = FindFirstObjectByType<ResponsiveViewportFitter>();
+            if (viewportFitter != null)
+            {
+                viewportFitter.SetOrientationMode(_cameraOrientationPref);
+                ApplyAdaptiveCameraLayout(viewportFitter.IsLandscapeActive);
+            }
+
+            UpdateOrientationButtonLabel();
+            UpdateCameraPreviewTransform();
+        }
+
+        private void CycleManualRotationOffset()
+        {
+            _manualRotateOffsetQuarterTurns = (_manualRotateOffsetQuarterTurns + 1) & 3;
+            PlayerPrefs.SetInt(GetRotationPrefKey(_verifiedWebcamDevice), _manualRotateOffsetQuarterTurns);
+            PlayerPrefs.Save();
+            UpdateCameraPreviewTransform();
+            RefreshActiveCameraStatusHint();
+        }
+
+        private void UpdateOrientationButtonLabel()
+        {
+            if (orientationModeLabel == null) return;
+            orientationModeLabel.text = _cameraOrientationPref switch
+            {
+                ViewportOrientationMode.Portrait => "Potret",
+                ViewportOrientationMode.Landscape => "Lanskap",
+                _ => (viewportFitter != null && viewportFitter.IsLandscapeActive) ? "Auto:L" : "Auto"
+            };
+        }
+
+        public void ApplyAdaptiveCameraLayout(bool isLandscape)
+        {
+            _lastAppliedLandscape = isLandscape;
+            UpdateOrientationButtonLabel();
+
+            if (backButton != null)
+            {
+                RectTransform rt = backButton.GetComponent<RectTransform>();
+                rt.anchorMin = new Vector2(0f, 1f);
+                rt.anchorMax = new Vector2(0f, 1f);
+                rt.pivot = new Vector2(0f, 1f);
+                rt.anchoredPosition = isLandscape ? new Vector2(20f, -18f) : new Vector2(16f, -46f);
+                rt.sizeDelta = new Vector2(31f, 31f);
+            }
+
+            if (simDrawerToggleButton != null)
+            {
+                RectTransform rt = simDrawerToggleButton.GetComponent<RectTransform>();
+                if (isLandscape)
+                {
+                    rt.anchorMin = new Vector2(0f, 0f);
+                    rt.anchorMax = new Vector2(0f, 0f);
+                    rt.pivot = new Vector2(0f, 0f);
+                    rt.anchoredPosition = new Vector2(20f, 18f);
+                }
+                else
+                {
+                    rt.anchorMin = new Vector2(1f, 1f);
+                    rt.anchorMax = new Vector2(1f, 1f);
+                    rt.pivot = new Vector2(1f, 1f);
+                    rt.anchoredPosition = new Vector2(-16f, -46f);
+                }
+                rt.sizeDelta = new Vector2(88f, 31f);
+            }
+
+            if (orientationModeButton != null)
+            {
+                RectTransform rt = orientationModeButton.GetComponent<RectTransform>();
+                if (isLandscape)
+                {
+                    rt.anchorMin = new Vector2(0f, 0f);
+                    rt.anchorMax = new Vector2(0f, 0f);
+                    rt.pivot = new Vector2(0f, 0f);
+                    rt.anchoredPosition = new Vector2(114f, 18f);
+                }
+                else
+                {
+                    rt.anchorMin = new Vector2(1f, 1f);
+                    rt.anchorMax = new Vector2(1f, 1f);
+                    rt.pivot = new Vector2(1f, 1f);
+                    rt.anchoredPosition = new Vector2(-110f, -46f);
+                }
+                rt.sizeDelta = new Vector2(72f, 31f);
+            }
+
+            if (rotateCorrectionButton != null)
+            {
+                RectTransform rt = rotateCorrectionButton.GetComponent<RectTransform>();
+                if (isLandscape)
+                {
+                    rt.anchorMin = new Vector2(0f, 0f);
+                    rt.anchorMax = new Vector2(0f, 0f);
+                    rt.pivot = new Vector2(0f, 0f);
+                    rt.anchoredPosition = new Vector2(192f, 18f);
+                }
+                else
+                {
+                    rt.anchorMin = new Vector2(1f, 1f);
+                    rt.anchorMax = new Vector2(1f, 1f);
+                    rt.pivot = new Vector2(1f, 1f);
+                    rt.anchoredPosition = new Vector2(-188f, -46f);
+                }
+                rt.sizeDelta = new Vector2(44f, 31f);
+            }
+
+            if (shutterButton != null)
+            {
+                RectTransform rt = shutterButton.GetComponent<RectTransform>();
+                if (isLandscape)
+                {
+                    rt.anchorMin = new Vector2(1f, 0.5f);
+                    rt.anchorMax = new Vector2(1f, 0.5f);
+                    rt.pivot = new Vector2(0.5f, 0.5f);
+                    rt.anchoredPosition = new Vector2(-56f, 0f);
+                }
+                else
+                {
+                    rt.anchorMin = new Vector2(0.5f, 0f);
+                    rt.anchorMax = new Vector2(0.5f, 0f);
+                    rt.pivot = new Vector2(0.5f, 0f);
+                    rt.anchoredPosition = new Vector2(0f, 39f);
+                }
+                rt.sizeDelta = new Vector2(65f, 65f);
+            }
+
+            if (utilityButton != null)
+            {
+                RectTransform rt = utilityButton.GetComponent<RectTransform>();
+                if (isLandscape)
+                {
+                    rt.anchorMin = new Vector2(1f, 0.5f);
+                    rt.anchorMax = new Vector2(1f, 0.5f);
+                    rt.pivot = new Vector2(0.5f, 0.5f);
+                    rt.anchoredPosition = new Vector2(-56f, -76f);
+                }
+                else
+                {
+                    rt.anchorMin = new Vector2(1f, 0f);
+                    rt.anchorMax = new Vector2(1f, 0f);
+                    rt.pivot = new Vector2(0.5f, 0.5f);
+                    rt.anchoredPosition = new Vector2(-(26f + 18f), 53f + 18f);
+                }
+                rt.sizeDelta = new Vector2(36f, 36f);
+            }
+
+            if (hintPillRect != null)
+            {
+                hintPillRect.anchorMin = new Vector2(0.5f, 0f);
+                hintPillRect.anchorMax = new Vector2(0.5f, 0f);
+                hintPillRect.pivot = new Vector2(0.5f, 0f);
+                hintPillRect.anchoredPosition = isLandscape ? new Vector2(0f, 18f) : new Vector2(0f, 118f);
+                hintPillRect.sizeDelta = isLandscape ? new Vector2(280f, 28f) : new Vector2(284f, 30f);
+            }
+
+            if (reticleImage != null)
+            {
+                RectTransform rt = reticleImage.rectTransform;
+                if (isLandscape)
+                {
+                    rt.anchorMin = new Vector2(0.5f, 0.5f);
+                    rt.anchorMax = new Vector2(0.5f, 0.5f);
+                    rt.pivot = new Vector2(0.5f, 0.5f);
+                    rt.anchoredPosition = new Vector2(0f, 12f);
+                    rt.sizeDelta = new Vector2(228f, 200f);
+                }
+                else
+                {
+                    rt.anchorMin = new Vector2(0.5f, 1f);
+                    rt.anchorMax = new Vector2(0.5f, 1f);
+                    rt.pivot = new Vector2(0.5f, 1f);
+                    rt.anchoredPosition = new Vector2(0f, -313f);
+                    rt.sizeDelta = new Vector2(262f, 229f);
+                }
+            }
+        }
+
         private void RefreshActiveCameraStatusHint()
         {
             if (hintStatusText == null) return;
@@ -725,18 +1028,18 @@ namespace NyawangSunda.UI
             {
                 if (_nativeCamera.IsLikelyStandby)
                 {
-                    hintStatusText.text = "Kamera virtual siap. Aktifkan di HP / Pilih Kartu";
+                    hintStatusText.text = "Kamera virtual siap. Aktifkan di HP atau Pilih Kartu";
                 }
                 else
                 {
-                    hintStatusText.text = _isMirroredHorizontally
-                        ? "Kamera cermin aktif. Arahkan kartu ke bingkai"
+                    hintStatusText.text = _preferFrontCamera
+                        ? "Kamera depan aktif. Arahkan kartu ke bingkai"
                         : "Arahkan kotak bidik ke kartu fisik budaya";
                 }
                 return;
             }
 
-            hintStatusText.text = _isMirroredHorizontally
+            hintStatusText.text = _preferFrontCamera
                 ? "Kamera depan aktif. Arahkan kartu ke bingkai"
                 : "Arahkan kotak bidik ke kartu fisik budaya";
         }
@@ -755,13 +1058,29 @@ namespace NyawangSunda.UI
         private void UpdateCameraPreviewTransform()
         {
             if (cameraRawImage == null) return;
+            if (_containerRt == null) _containerRt = GetComponent<RectTransform>();
+            float parentW = _containerRt != null && _containerRt.rect.width > 10f ? _containerRt.rect.width : 412f;
+            float parentH = _containerRt != null && _containerRt.rect.height > 10f ? _containerRt.rect.height : 917f;
+            bool viewportLandscape = parentW > parentH;
+
             if (_usingNativeDirectShow && _nativeCamera != null && _nativeCamera.OutputTexture != null)
             {
-                ApplyPreviewGeometry(_nativeCamera.Width, _nativeCamera.Height, 0, false, _isMirroredHorizontally);
+                // vivo Virtual Camera delivers raw 1280x720 sideways (90 deg CW when holding phone Portrait):
+                // rotate 270 (= +90 deg CCW in Unity UI) so upright scene displays vertically in Portrait mode,
+                // and 0 deg in Landscape mode, plus optional user calibration offset.
+                int baseRot = (!viewportLandscape && IsVirtualDeviceName(_verifiedWebcamDevice)) ? 270 : 0;
+                int totalRot = (baseRot + _manualRotateOffsetQuarterTurns * 90) % 360;
+                ApplyPreviewGeometry(_nativeCamera.Width, _nativeCamera.Height, totalRot, false, _isMirroredHorizontally);
                 return;
             }
             if (_webCam == null || _webCam.width <= 16 || _webCam.height <= 16) return;
-            ApplyPreviewGeometry(_webCam.width, _webCam.height, _webCam.videoRotationAngle, _webCam.videoVerticallyMirrored, _isMirroredHorizontally);
+            int wcBaseRot = _webCam.videoRotationAngle;
+            if (wcBaseRot == 0 && !viewportLandscape && IsVirtualDeviceName(_verifiedWebcamDevice))
+            {
+                wcBaseRot = 270;
+            }
+            int wcTotalRot = (wcBaseRot + _manualRotateOffsetQuarterTurns * 90) % 360;
+            ApplyPreviewGeometry(_webCam.width, _webCam.height, wcTotalRot, _webCam.videoVerticallyMirrored, _isMirroredHorizontally);
         }
 
         private void ApplyPreviewGeometry(int texW, int texH, int rot, bool flipY, bool mirrorX)
@@ -851,44 +1170,85 @@ namespace NyawangSunda.UI
 
         public void SwitchCamera()
         {
+            bool targetFront = !_preferFrontCamera;
+
+            if (_usingVuforia)
+            {
+                // Vuforia operates rear AR tracking; switching to front switches to WebCamTexture front camera.
+                WebCamDevice[] mobileDevs = WebCamTexture.devices;
+                if (mobileDevs != null && mobileDevs.Length >= 2)
+                {
+                    if (vuforiaBridge != null) vuforiaBridge.DeactivateAR();
+                    _usingVuforia = false;
+                    _orderedWebcamNames.Clear();
+                    _orderedWebcamNames.AddRange(OrderCameraDevices(mobileDevs));
+                }
+            }
+
             if (_usingNativeDirectShow && _nativeCamera != null && _orderedNativeIndices.Count >= 2)
             {
-                _activeCameraCursor = (_activeCameraCursor + 1) % _orderedNativeIndices.Count;
+                int targetCursor = FindCameraCursorForFacing(_orderedNativeIndices.Count, i =>
+                {
+                    string n = GetNativeName(_orderedNativeIndices[i]);
+                    return IsFrontDeviceName(n) == targetFront;
+                }, _activeCameraCursor);
+
+                _activeCameraCursor = targetCursor;
                 int nextIdx = _orderedNativeIndices[_activeCameraCursor];
                 if (_nativeCamera.OpenDevice(nextIdx, 1280, 720))
                 {
                     _receivedValidFrame = false;
                     _verifiedWebcamDevice = _nativeCamera.CurrentDeviceName;
-                    _isMirroredHorizontally = IsFrontDeviceName(_verifiedWebcamDevice);
+                    _preferFrontCamera = IsFrontDeviceName(_verifiedWebcamDevice);
+                    _isMirroredHorizontally = _preferFrontCamera;
+                    LoadSavedRotationOffsetForDevice(_verifiedWebcamDevice);
                     UpdateCameraPreviewTransform();
                     RefreshActiveCameraStatusHint();
                 }
                 return;
             }
 
-            if (!_usingNativeDirectShow && _orderedWebcamNames.Count >= 2)
+            if (_orderedWebcamNames.Count >= 2)
             {
-                _activeCameraCursor = (_activeCameraCursor + 1) % _orderedWebcamNames.Count;
+                int targetCursor = FindCameraCursorForFacing(_orderedWebcamNames.Count, i =>
+                    IsFrontFacingDevice(_orderedWebcamNames[i]) == targetFront, _activeCameraCursor);
+
+                _activeCameraCursor = targetCursor;
                 string nextDev = _orderedWebcamNames[_activeCameraCursor];
                 if (_cameraInitCo != null) StopCoroutine(_cameraInitCo);
-                _isMirroredHorizontally = IsFrontDeviceName(nextDev);
+                _preferFrontCamera = IsFrontFacingDevice(nextDev);
+                _isMirroredHorizontally = _preferFrontCamera;
+                LoadSavedRotationOffsetForDevice(nextDev);
                 _cameraInitCo = StartCoroutine(StartSingleWebcamDeviceRoutine(nextDev, 1.4f));
                 return;
             }
 
-            // Single camera (e.g. vivo Virtual Camera) or fallback mode: flip selfie mirror orientation cleanly
-            _isMirroredHorizontally = !_isMirroredHorizontally;
-            if (_usingWebcam && _receivedValidFrame)
+            // Single camera exposed to OS (e.g. vivo Virtual Camera on PC does not expose front/rear lens switching via DirectShow).
+            // Never fake a camera switch by mirroring the rear camera preview!
+            if (hintStatusText != null)
             {
-                UpdateCameraPreviewTransform();
-                RefreshActiveCameraStatusHint();
+                hintStatusText.text = !string.IsNullOrEmpty(_verifiedWebcamDevice) && IsVirtualDeviceName(_verifiedWebcamDevice)
+                    ? "Hanya 1 kamera virtual di PC. Ganti depan/belakang lewat HP"
+                    : "Perangkat ini hanya memiliki 1 kamera";
             }
-            else if (hintStatusText != null)
+        }
+
+        private string GetNativeName(int devIdx)
+        {
+            return _nativeCamera != null ? _nativeCamera.GetDeviceName(devIdx) : string.Empty;
+        }
+
+        private static int FindCameraCursorForFacing(int count, Func<int, bool> matchesDesired, int currentCursor)
+        {
+            for (int i = 0; i < count; i++)
             {
-                hintStatusText.text = _isMirroredHorizontally
-                    ? "Mode Kamera Depan (Cermin). Ketuk shutter atau Pilih Kartu"
-                    : "Mode Kamera Belakang. Ketuk shutter atau Pilih Kartu";
+                int idx = (currentCursor + 1 + i) % count;
+                if (idx != currentCursor && matchesDesired(idx))
+                {
+                    return idx;
+                }
             }
+            return (currentCursor + 1) % count;
         }
 
         private IEnumerator SpinFlipIconRoutine()

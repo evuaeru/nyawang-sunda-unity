@@ -1,10 +1,18 @@
+using System;
 using UnityEngine;
 
 namespace NyawangSunda.UI
 {
+    public enum ViewportOrientationMode
+    {
+        Auto = 0,
+        Portrait = 1,
+        Landscape = 2
+    }
+
     /// <summary>
-    /// Enforces a genuine smartphone portrait aspect ratio (412x917) in Editor, Desktop, and wide screens,
-    /// framing the viewport cleanly with 4 surrounding panels so the center stays open for Vuforia ARCamera.
+    /// Enforces smartphone aspect ratio (412x917 in Portrait, 917x412 in Landscape when enabled)
+    /// across Editor, Desktop, and mobile devices, keeping the center unobstructed for camera feeds.
     /// </summary>
     [ExecuteAlways]
     public class ResponsiveViewportFitter : MonoBehaviour
@@ -22,6 +30,16 @@ namespace NyawangSunda.UI
         private int _lastWidth = -1;
         private int _lastHeight = -1;
         private Vector2 _lastParentSize = new Vector2(-1f, -1f);
+        private bool _allowLandscape;
+        private ViewportOrientationMode _orientationMode = ViewportOrientationMode.Auto;
+        private bool _isLandscapeActive;
+        private DeviceOrientation _lastDeviceOrientation = DeviceOrientation.Unknown;
+
+        public bool AllowLandscapeOrientation => _allowLandscape;
+        public ViewportOrientationMode OrientationMode => _orientationMode;
+        public bool IsLandscapeActive => _isLandscapeActive;
+
+        public event Action<bool> OnOrientationChanged;
 
         private void OnEnable()
         {
@@ -36,8 +54,13 @@ namespace NyawangSunda.UI
         private void Update()
         {
             Vector2 parentSize = GetParentSize();
+            DeviceOrientation devOrient = Application.isPlaying ? Input.deviceOrientation : DeviceOrientation.Unknown;
+            bool deviceChanged = _allowLandscape && _orientationMode == ViewportOrientationMode.Auto &&
+                                 devOrient != _lastDeviceOrientation && IsConcreteDeviceOrientation(devOrient);
+
             if (Screen.width != _lastWidth ||
                 Screen.height != _lastHeight ||
+                deviceChanged ||
                 (parentSize - _lastParentSize).sqrMagnitude > 0.01f)
             {
                 ApplyFit();
@@ -66,9 +89,73 @@ namespace NyawangSunda.UI
             ApplyFit();
         }
 
+        public void SetAllowLandscape(bool allowLandscape, ViewportOrientationMode mode = ViewportOrientationMode.Auto)
+        {
+            _allowLandscape = allowLandscape;
+            _orientationMode = allowLandscape ? mode : ViewportOrientationMode.Portrait;
+            ApplyFit();
+        }
+
+        public void SetOrientationMode(ViewportOrientationMode mode)
+        {
+            _orientationMode = mode;
+            ApplyFit();
+        }
+
         public void ForceRefresh()
         {
             ApplyFit();
+        }
+
+        private static bool IsConcreteDeviceOrientation(DeviceOrientation o)
+        {
+            return o == DeviceOrientation.Portrait ||
+                   o == DeviceOrientation.PortraitUpsideDown ||
+                   o == DeviceOrientation.LandscapeLeft ||
+                   o == DeviceOrientation.LandscapeRight;
+        }
+
+        private bool ResolveShouldBeLandscape()
+        {
+            if (!_allowLandscape) return false;
+            if (_orientationMode == ViewportOrientationMode.Landscape) return true;
+            if (_orientationMode == ViewportOrientationMode.Portrait) return false;
+
+            // Auto mode: prioritize real phone accelerometer when playing on mobile/sensor devices,
+            // otherwise follow native screen dimensions when non-framed mobile window is rotated.
+            if (Application.isPlaying)
+            {
+                DeviceOrientation d = Input.deviceOrientation;
+                if (d == DeviceOrientation.LandscapeLeft || d == DeviceOrientation.LandscapeRight)
+                {
+                    _lastDeviceOrientation = d;
+                    return true;
+                }
+                if (d == DeviceOrientation.Portrait || d == DeviceOrientation.PortraitUpsideDown)
+                {
+                    _lastDeviceOrientation = d;
+                    return false;
+                }
+
+                if (_lastDeviceOrientation == DeviceOrientation.LandscapeLeft ||
+                    _lastDeviceOrientation == DeviceOrientation.LandscapeRight)
+                {
+                    return true;
+                }
+                if (_lastDeviceOrientation == DeviceOrientation.Portrait ||
+                    _lastDeviceOrientation == DeviceOrientation.PortraitUpsideDown)
+                {
+                    return false;
+                }
+            }
+
+            if (Application.isMobilePlatform && !Application.isEditor)
+            {
+                return Screen.width > Screen.height;
+            }
+
+            // Desktop/Editor defaults Auto to Portrait phone framing unless explicitly switched to Landscape
+            return false;
         }
 
         private Vector2 GetParentSize()
@@ -92,7 +179,12 @@ namespace NyawangSunda.UI
                 return;
             }
 
-            float targetAspect = referenceWidth / Mathf.Max(1f, referenceHeight);
+            bool prevLandscape = _isLandscapeActive;
+            _isLandscapeActive = ResolveShouldBeLandscape();
+
+            float targetRefW = _isLandscapeActive ? referenceHeight : referenceWidth;
+            float targetRefH = _isLandscapeActive ? referenceWidth : referenceHeight;
+            float targetAspect = targetRefW / Mathf.Max(1f, targetRefH);
             float parentW = parentSize.x;
             float parentH = parentSize.y;
 
@@ -102,21 +194,33 @@ namespace NyawangSunda.UI
                 viewportRoot.anchorMax = new Vector2(0.5f, 0.5f);
                 viewportRoot.pivot = new Vector2(0.5f, 0.5f);
                 viewportRoot.anchoredPosition = Vector2.zero;
-                viewportRoot.sizeDelta = new Vector2(referenceWidth, referenceHeight);
+                viewportRoot.sizeDelta = new Vector2(targetRefW, targetRefH);
                 viewportRoot.localScale = Vector3.one;
-                SetSurroundingPanels(0f, 0f, referenceWidth, referenceHeight, 1f, false);
+                SetSurroundingPanels(0f, 0f, targetRefW, targetRefH, 1f, false);
+                if (prevLandscape != _isLandscapeActive) OnOrientationChanged?.Invoke(_isLandscapeActive);
                 return;
             }
 
             float parentAspect = parentW / parentH;
-            bool forcePhoneAspect = Application.isEditor || !Application.isMobilePlatform || parentAspect > 0.56f;
+            bool forcePhoneAspect = _isLandscapeActive
+                ? (Application.isEditor || !Application.isMobilePlatform || parentAspect < 1.75f || parentAspect > 2.6f)
+                : (Application.isEditor || !Application.isMobilePlatform || parentAspect > 0.56f);
 
             float fitW;
             float fitH;
             float frameScale = 1f;
             bool framed;
 
-            if (forcePhoneAspect && Mathf.Abs(parentAspect - targetAspect) > 0.008f)
+            if (_isLandscapeActive)
+            {
+                fitW = targetRefW; // 917
+                fitH = targetRefH; // 412
+                bool exactAspect = Mathf.Abs(parentAspect - targetAspect) <= 0.015f;
+                framed = !exactAspect || Application.isEditor || !Application.isMobilePlatform;
+                float bezelFactor = framed ? 0.94f : 1f;
+                frameScale = Mathf.Min(parentW / Mathf.Max(1f, fitW), parentH / Mathf.Max(1f, fitH)) * bezelFactor;
+            }
+            else if (forcePhoneAspect && Mathf.Abs(parentAspect - targetAspect) > 0.008f)
             {
                 framed = true;
                 if (parentAspect > targetAspect)
@@ -151,6 +255,11 @@ namespace NyawangSunda.UI
             viewportRoot.localScale = new Vector3(frameScale, frameScale, 1f);
 
             SetSurroundingPanels(parentW, parentH, fitW, fitH, frameScale, framed);
+
+            if (prevLandscape != _isLandscapeActive)
+            {
+                OnOrientationChanged?.Invoke(_isLandscapeActive);
+            }
         }
 
         private void SetSurroundingPanels(float parentW, float parentH, float fitW, float fitH, float frameScale, bool framed)
@@ -203,28 +312,24 @@ namespace NyawangSunda.UI
                 backdropLeft.GetChild(0).gameObject.SetActive(sideW >= 150f);
             }
 
-            // Left strip
             backdropLeft.anchorMin = new Vector2(0f, 0f);
             backdropLeft.anchorMax = new Vector2(0f, 1f);
             backdropLeft.pivot = new Vector2(0f, 0.5f);
             backdropLeft.anchoredPosition = Vector2.zero;
             backdropLeft.sizeDelta = new Vector2(sideW, 0f);
 
-            // Right strip
             backdropRight.anchorMin = new Vector2(1f, 0f);
             backdropRight.anchorMax = new Vector2(1f, 1f);
             backdropRight.pivot = new Vector2(1f, 0.5f);
             backdropRight.anchoredPosition = Vector2.zero;
             backdropRight.sizeDelta = new Vector2(sideW, 0f);
 
-            // Top strip
             backdropTop.anchorMin = new Vector2(0f, 1f);
             backdropTop.anchorMax = new Vector2(1f, 1f);
             backdropTop.pivot = new Vector2(0.5f, 1f);
             backdropTop.anchoredPosition = Vector2.zero;
             backdropTop.sizeDelta = new Vector2(0f, vertH);
 
-            // Bottom strip
             backdropBottom.anchorMin = new Vector2(0f, 0f);
             backdropBottom.anchorMax = new Vector2(1f, 0f);
             backdropBottom.pivot = new Vector2(0.5f, 0f);

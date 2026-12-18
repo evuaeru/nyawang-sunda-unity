@@ -179,7 +179,7 @@ namespace NyawangSunda.Editor
             SplashScreenController splashCtrl = BuildSplashScreen(phoneViewport.transform);
             HomeScreenController homeCtrl = BuildHomeScreen(phoneViewport.transform, out RectTransform homeKoleksiCardRt, out RectTransform homeCaraPakaiCardRt);
             CatalogScreenController catalogCtrl = BuildCatalogScreen(phoneViewport.transform);
-            CameraARController cameraCtrl = BuildCameraARScreen(phoneViewport.transform, arBridge, out RectTransform camShutterRt);
+            CameraARController cameraCtrl = BuildCameraARScreen(phoneViewport.transform, arBridge, viewportFitter, out RectTransform camShutterRt);
             ARResultController resultCtrl = BuildARResultScreen(phoneViewport.transform, stageRt, modelSpinRoot, senjataModel, batikModel, rumahModel, out RectTransform arBackRt);
             CreditScreenController creditCtrl = BuildCreditScreen(phoneViewport.transform);
 
@@ -834,7 +834,11 @@ namespace NyawangSunda.Editor
         // ------------------------------------------------------------------
         // SCREEN 4: CAMERA AR (Figma node 160:679)
         // ------------------------------------------------------------------
-        private static CameraARController BuildCameraARScreen(Transform parent, VuforiaARBridge arBridge, out RectTransform shutterRtOut)
+        private static CameraARController BuildCameraARScreen(
+            Transform parent,
+            VuforiaARBridge arBridge,
+            ResponsiveViewportFitter viewportFitter,
+            out RectTransform shutterRtOut)
         {
             GameObject root = CreatePanel("Screen_CameraAR", parent, Color.black);
             StretchFull(root.GetComponent<RectTransform>());
@@ -868,7 +872,8 @@ namespace NyawangSunda.Editor
 
             // Subtle non-intrusive hint right above shutter (keeps upper viewport pure Figma!)
             GameObject hintPill = CreateShapePanel("HintStatusPill", root.transform, ShapeRounded15, new Color32(0x00, 0x00, 0x00, 0x72));
-            SetBottomCenterRect(hintPill.GetComponent<RectTransform>(), 0f, 118f, 248f, 28f);
+            RectTransform hintPillRt = hintPill.GetComponent<RectTransform>();
+            SetBottomCenterRect(hintPillRt, 0f, 118f, 284f, 30f);
             GameObject hintTxtGo = CreateText("HintStatusText", hintPill.transform, "Arahkan kamera ke kartu budaya", 10, FontStyles.Normal, new Color(1f, 1f, 1f, 0.90f), TextAlignmentOptions.Center);
             StretchFull(hintTxtGo.GetComponent<RectTransform>(), 12f, 12f, 2f, 2f);
 
@@ -893,9 +898,16 @@ namespace NyawangSunda.Editor
             utilRt.sizeDelta = new Vector2(36f, 36f);
             btnUtility.gameObject.AddComponent<NyawangButtonFeedback>().Configure(1.08f, 0.92f);
 
-            // Top-right subtle Demo Card Selector pill (keeps bottom-right strictly for Flip Camera)
+            // Top-right subtle controls: Rotate 90 | Orientasi Auto/Potret/Lanskap | Pilih Kartu
             Button btnDemoDrawer = CreateShapeButton("Btn_DemoSimDrawer", root.transform, ShapeCapsule, "Pilih Kartu", 10.5f, Color.white, new Color32(0x1D, 0x16, 0x13, 0xC8));
             SetTopRightRect(btnDemoDrawer.GetComponent<RectTransform>(), 16f, 46f, 88f, 31f);
+
+            Button btnOrientation = CreateShapeButton("Btn_Camera_Orientation", root.transform, ShapeCapsule, "Auto", 10.5f, Color.white, new Color32(0x1D, 0x16, 0x13, 0xB8));
+            SetTopRightRect(btnOrientation.GetComponent<RectTransform>(), 110f, 46f, 72f, 31f);
+            TMP_Text orientLabel = btnOrientation.GetComponentInChildren<TMP_Text>();
+
+            Button btnRotate90 = CreateShapeButton("Btn_Camera_Rotate90", root.transform, ShapeCapsule, "90°", 10.5f, Color.white, new Color32(0x1D, 0x16, 0x13, 0xB8));
+            SetTopRightRect(btnRotate90.GetComponent<RectTransform>(), 188f, 46f, 44f, 31f);
 
             // Simulasi Pilih Kartu Drawer
             GameObject simDrawer = CreateShapePanel("SimDrawer", root.transform, ShapeRounded15, new Color32(0x1D, 0x16, 0x13, 0xF2));
@@ -950,6 +962,7 @@ namespace NyawangSunda.Editor
             ctrl.ConfigureEffects(scanLineRt, flashImg);
             ctrl.ConfigureARIntegration(rootBgImg, arBridge);
             ctrl.ConfigureCameraSwitch(btnDemoDrawer);
+            ctrl.ConfigureAdaptiveControls(viewportFitter, hintPillRt, btnOrientation, orientLabel, btnRotate90);
 
             return ctrl;
         }
@@ -1320,36 +1333,46 @@ namespace NyawangSunda.Editor
             StretchFull(root.GetComponent<RectTransform>());
             TutorialOverlayController ctrl = root.AddComponent<TutorialOverlayController>();
 
-            Color dimColor = new Color32(0x00, 0x00, 0x00, 0xB8);
-            GameObject dimTop = CreatePanel("DimTop", root.transform, dimColor);
-            StretchFull(dimTop.GetComponent<RectTransform>());
-            GameObject dimBottom = CreatePanel("DimBottom", root.transform, dimColor);
-            dimBottom.SetActive(false);
-            GameObject dimLeft = CreatePanel("DimLeft", root.transform, dimColor);
-            dimLeft.SetActive(false);
-            GameObject dimRight = CreatePanel("DimRight", root.transform, dimColor);
-            dimRight.SetActive(false);
+            GameObject dimGo = CreatePanel("DimOverlay", root.transform, Color.white);
+            StretchFull(dimGo.GetComponent<RectTransform>());
+            Image dimImg = dimGo.GetComponent<Image>();
+            dimImg.raycastTarget = true;
 
-            GameObject highlightFrame = CreateShapePanel("SpotlightFrame", root.transform, ShapeRounded15, new Color(1f, 0.96f, 0.72f, 0.22f));
-            highlightFrame.GetComponent<Image>().raycastTarget = false;
-            highlightFrame.SetActive(false);
+            Material spotlightMat = CreateOrLoadTutorialSpotlightMaterial();
+            if (spotlightMat != null)
+            {
+                dimImg.material = spotlightMat;
+            }
+            else
+            {
+                dimImg.color = new Color32(0x00, 0x00, 0x00, 0xB8);
+            }
 
             Button spotlightBtn = CreateButtonContainer("SpotlightTapArea", root.transform, Color.clear);
             spotlightBtn.gameObject.SetActive(false);
 
-            // White Tooltip Card (332x76) w/ wide luminous Figma ambient glow behind it
+            // White Tooltip Card (332x76) with ultra-soft Gaussian ambient glow behind it
             GameObject boxGo = new GameObject("Tutorial_Tooltip_Box", typeof(RectTransform));
             boxGo.transform.SetParent(root.transform, false);
             RectTransform boxRt = boxGo.GetComponent<RectTransform>();
             SetTopCenterRect(boxRt, 0f, 667f, 332f, 76f);
 
-            GameObject glowOuterGo = CreateShapePanel("TooltipGlow", boxGo.transform, ShapeAmbientGlow, new Color32(0xFF, 0xFC, 0xF0, 0xEE));
-            StretchFull(glowOuterGo.GetComponent<RectTransform>(), -26f, -26f, -26f, -26f);
-            glowOuterGo.GetComponent<Image>().raycastTarget = false;
-
-            GameObject glowInnerGo = CreateShapePanel("TooltipGlowCore", boxGo.transform, ShapeAmbientGlow, new Color32(0xFF, 0xFF, 0xFF, 0xFF));
-            StretchFull(glowInnerGo.GetComponent<RectTransform>(), -11f, -11f, -11f, -11f);
-            glowInnerGo.GetComponent<Image>().raycastTarget = false;
+            GameObject glowGo = CreatePanel("TooltipGlow", boxGo.transform, Color.white);
+            StretchFull(glowGo.GetComponent<RectTransform>(), -34f, -34f, -34f, -34f);
+            Image glowImg = glowGo.GetComponent<Image>();
+            glowImg.raycastTarget = false;
+            Material tooltipGlowMat = CreateOrLoadTutorialTooltipGlowMaterial();
+            if (tooltipGlowMat != null)
+            {
+                glowImg.material = tooltipGlowMat;
+                glowImg.color = new Color32(0xFF, 0xFE, 0xF5, 0xDA);
+            }
+            else
+            {
+                glowImg.sprite = LoadSprite(ShapeAmbientGlow);
+                glowImg.type = Image.Type.Sliced;
+                glowImg.color = new Color32(0xFF, 0xFD, 0xF7, 0xD2);
+            }
 
             GameObject bgGo = CreateShapePanel("TooltipBG", boxGo.transform, ShapeRounded10, Color.white);
             StretchFull(bgGo.GetComponent<RectTransform>());
@@ -1390,11 +1413,7 @@ namespace NyawangSunda.Editor
                 btnSkip);
 
             ctrl.ConfigureSpotlight(
-                dimTop.GetComponent<RectTransform>(),
-                dimBottom.GetComponent<RectTransform>(),
-                dimLeft.GetComponent<RectTransform>(),
-                dimRight.GetComponent<RectTransform>(),
-                highlightFrame.GetComponent<RectTransform>(),
+                dimImg,
                 spotlightBtn,
                 arrowRt,
                 scanCenterTarget,
@@ -1404,6 +1423,69 @@ namespace NyawangSunda.Editor
                 caraPakaiCardTarget);
 
             return ctrl;
+        }
+
+        private static Material CreateOrLoadTutorialSpotlightMaterial()
+        {
+            const string matPath = "Assets/Materials/TutorialSpotlightMat.mat";
+            Shader shader = Shader.Find("Nyawang/TutorialSpotlightOverlay");
+            if (shader == null)
+            {
+                AssetDatabase.ImportAsset("Assets/Shaders/NyawangTutorialSpotlight.shader", ImportAssetOptions.ForceSynchronousImport);
+                shader = Shader.Find("Nyawang/TutorialSpotlightOverlay");
+            }
+            if (shader == null) return null;
+
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (mat == null)
+            {
+                mat = new Material(shader) { name = "TutorialSpotlightMat" };
+                AssetDatabase.CreateAsset(mat, matPath);
+            }
+            else if (mat.shader != shader)
+            {
+                mat.shader = shader;
+                EditorUtility.SetDirty(mat);
+            }
+
+            mat.SetColor("_DimColor", new Color(0f, 0f, 0f, 0.72f));
+            mat.SetColor("_RimColor", new Color(1f, 0.96f, 0.78f, 0.40f));
+            mat.SetFloat("_EdgeFeatherPx", 5.5f);
+            mat.SetFloat("_RimWidthPx", 16f);
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        private static Material CreateOrLoadTutorialTooltipGlowMaterial()
+        {
+            const string matPath = "Assets/Materials/TutorialTooltipGlowMat.mat";
+            Shader shader = Shader.Find("Nyawang/TutorialTooltipGlow");
+            if (shader == null)
+            {
+                AssetDatabase.ImportAsset("Assets/Shaders/NyawangTutorialTooltipGlow.shader", ImportAssetOptions.ForceSynchronousImport);
+                shader = Shader.Find("Nyawang/TutorialTooltipGlow");
+            }
+            if (shader == null) return null;
+
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (mat == null)
+            {
+                mat = new Material(shader) { name = "TutorialTooltipGlowMat" };
+                AssetDatabase.CreateAsset(mat, matPath);
+            }
+            else if (mat.shader != shader)
+            {
+                mat.shader = shader;
+                EditorUtility.SetDirty(mat);
+            }
+
+            mat.SetColor("_Color", new Color(1f, 0.992f, 0.95f, 0.85f));
+            mat.SetVector("_QuadSizePx", new Vector4(400f, 144f, 0f, 0f));
+            mat.SetVector("_InnerSizePx", new Vector4(332f, 76f, 0f, 0f));
+            mat.SetFloat("_CornerRadiusPx", 10f);
+            mat.SetFloat("_GlowSpreadPx", 28f);
+            EditorUtility.SetDirty(mat);
+            return mat;
         }
 
         // ------------------------------------------------------------------
@@ -1723,7 +1805,8 @@ namespace NyawangSunda.Editor
                         if (!needsUpdate && assetPath.Contains("/Shape_"))
                         {
                             needsUpdate = Mathf.Abs(importer.spritePixelsPerUnit - 300f) > 0.1f ||
-                                (!assetPath.Contains("Shape_Circle") && importer.spriteBorder == Vector4.zero);
+                                (!assetPath.Contains("Shape_Circle") && importer.spriteBorder == Vector4.zero) ||
+                                (assetPath.EndsWith("Shape_AmbientGlow.png") && importer.spriteBorder.x < 190f);
                         }
 
                         if (!needsUpdate && assetPath.Contains("/Loading/"))

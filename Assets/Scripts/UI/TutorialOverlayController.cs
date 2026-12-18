@@ -26,6 +26,8 @@ namespace NyawangSunda.UI
             public float tooltipHeight;
             public bool useSlideUpMotion;
             public float spotlightPadding;
+            public bool circularCutout;
+            public float cornerRadiusPx;
             public bool showNextArrow;
             public bool allowTapSpotlightToAdvance;
         }
@@ -40,12 +42,8 @@ namespace NyawangSunda.UI
         [SerializeField] private Button skipButton;
         [SerializeField] private RectTransform nextArrowRect;
 
-        [Header("Spotlight Cutout Quads (Left/Right/Top/Bottom + Highlight Ring)")]
-        [SerializeField] private RectTransform dimTop;
-        [SerializeField] private RectTransform dimBottom;
-        [SerializeField] private RectTransform dimLeft;
-        [SerializeField] private RectTransform dimRight;
-        [SerializeField] private RectTransform spotlightHighlightFrame;
+        [Header("GPU SDF Spotlight Cutout")]
+        [SerializeField] private Image spotlightOverlayImage;
         [SerializeField] private Button spotlightTapButton;
 
         [Header("Live Target Rects in PhoneViewport")]
@@ -55,12 +53,31 @@ namespace NyawangSunda.UI
         [SerializeField] private RectTransform targetHomeKoleksi;
         [SerializeField] private RectTransform targetHomeCaraPakai;
 
+        private static readonly int PropViewportSizePx = Shader.PropertyToID("_ViewportSizePx");
+        private static readonly int PropHoleCenterPx = Shader.PropertyToID("_HoleCenterPx");
+        private static readonly int PropHoleHalfSizePx = Shader.PropertyToID("_HoleHalfSizePx");
+        private static readonly int PropHoleCornerRadiusPx = Shader.PropertyToID("_HoleCornerRadiusPx");
+        private static readonly int PropRimColor = Shader.PropertyToID("_RimColor");
+        private static readonly int PropRimWidthPx = Shader.PropertyToID("_RimWidthPx");
+        private static readonly int PropEdgeFeatherPx = Shader.PropertyToID("_EdgeFeatherPx");
+        private static readonly int PropHasHole = Shader.PropertyToID("_HasHole");
+
         private StepSpec[] _steps;
         private int _currentStep;
         private Coroutine _stepAnimCo;
         private RectTransform _overlayRt;
-        private Image _tooltipGlowOuter;
-        private Image _tooltipGlowInner;
+        private Material _runtimeSpotlightMat;
+        private Image _tooltipGlowImage;
+
+        private bool _hasAnimatedHoleInitialized;
+        private Vector2 _curHoleCenter;
+        private Vector2 _velHoleCenter;
+        private Vector2 _curHoleHalfSize;
+        private Vector2 _velHoleHalfSize;
+        private float _curCornerRadius;
+        private float _velCornerRadius;
+        private float _curHasHole;
+        private float _velHasHole;
 
         public int CurrentStep => _currentStep;
         public int TotalSteps => _steps != null ? _steps.Length : 0;
@@ -87,11 +104,7 @@ namespace NyawangSunda.UI
         }
 
         public void ConfigureSpotlight(
-            RectTransform top,
-            RectTransform bottom,
-            RectTransform left,
-            RectTransform right,
-            RectTransform highlightFrame,
+            Image dimOverlayImg,
             Button spotlightBtn,
             RectTransform nextArrow,
             RectTransform scanCenterTarget,
@@ -100,11 +113,7 @@ namespace NyawangSunda.UI
             RectTransform koleksiCardTarget,
             RectTransform caraPakaiCardTarget)
         {
-            dimTop = top;
-            dimBottom = bottom;
-            dimLeft = left;
-            dimRight = right;
-            spotlightHighlightFrame = highlightFrame;
+            spotlightOverlayImage = dimOverlayImg;
             spotlightTapButton = spotlightBtn;
             nextArrowRect = nextArrow;
             targetScanCenter = scanCenterTarget;
@@ -118,9 +127,41 @@ namespace NyawangSunda.UI
         {
             _overlayRt = GetComponent<RectTransform>();
             EnsureStepData();
+            EnsureRuntimeMaterial();
             if (nextButton != null) nextButton.onClick.AddListener(AdvanceStep);
             if (skipButton != null) skipButton.onClick.AddListener(CompleteTutorial);
             if (spotlightTapButton != null) spotlightTapButton.onClick.AddListener(AdvanceStep);
+        }
+
+        private void OnDestroy()
+        {
+            if (_runtimeSpotlightMat != null)
+            {
+                if (Application.isPlaying) Destroy(_runtimeSpotlightMat);
+                else DestroyImmediate(_runtimeSpotlightMat);
+                _runtimeSpotlightMat = null;
+            }
+        }
+
+        private void EnsureRuntimeMaterial()
+        {
+            if (spotlightOverlayImage == null) return;
+            if (_runtimeSpotlightMat == null)
+            {
+                if (spotlightOverlayImage.material != null && spotlightOverlayImage.material.HasProperty(PropHoleCenterPx))
+                {
+                    _runtimeSpotlightMat = new Material(spotlightOverlayImage.material);
+                }
+                else
+                {
+                    Shader s = Shader.Find("Nyawang/TutorialSpotlightOverlay");
+                    if (s != null) _runtimeSpotlightMat = new Material(s);
+                }
+                if (_runtimeSpotlightMat != null)
+                {
+                    spotlightOverlayImage.material = _runtimeSpotlightMat;
+                }
+            }
         }
 
         private void EnsureStepData()
@@ -128,7 +169,7 @@ namespace NyawangSunda.UI
             if (_steps != null && _steps.Length == 7) return;
             _steps = new[]
             {
-                // 1: homescreen welcome
+                // 1: homescreen tutor 1 - Intro
                 new StepSpec
                 {
                     screen = TutorialTargetScreen.Home,
@@ -139,76 +180,88 @@ namespace NyawangSunda.UI
                     tooltipHeight = 76f,
                     useSlideUpMotion = false,
                     spotlightPadding = 0f,
+                    circularCutout = false,
+                    cornerRadiusPx = 0f,
                     showNextArrow = true,
                     allowTapSpotlightToAdvance = false
                 },
-                // 2: homescreen 2 - Center Scan Button
+                // 2: homescreen tutor 2 - Circular cutout around center Taskbar Scan
                 new StepSpec
                 {
                     screen = TutorialTargetScreen.Home,
-                    body = "Tekan tombol kamera untuk scan kartu agar dapat membuka 3D AR koleksi budaya",
+                    body = "Tekan untuk melakukan scan kartu budaya dengan AR secara langsung",
                     tooltipCenterX = 0f,
-                    tooltipTopY = 720f,
+                    tooltipTopY = 667f,
                     tooltipWidth = 332f,
                     tooltipHeight = 76f,
                     useSlideUpMotion = false,
-                    spotlightPadding = 6f,
+                    spotlightPadding = 7f,
+                    circularCutout = true,
+                    cornerRadiusPx = 40f,
                     showNextArrow = true,
                     allowTapSpotlightToAdvance = true
                 },
-                // 3: CAMERA tutor - Camera Shutter
+                // 3: CAMERA tutor - Circular cutout around Camera Shutter
                 new StepSpec
                 {
                     screen = TutorialTargetScreen.Camera,
                     body = "Arahkan kamera pada kartu yang ingin scan, lalu potret dengan menekan tombol kamera...",
                     tooltipCenterX = 0f,
-                    tooltipTopY = 693f,
+                    tooltipTopY = 682f,
                     tooltipWidth = 332f,
                     tooltipHeight = 76f,
                     useSlideUpMotion = false,
-                    spotlightPadding = 6f,
+                    spotlightPadding = 7f,
+                    circularCutout = true,
+                    cornerRadiusPx = 40f,
                     showNextArrow = true,
                     allowTapSpotlightToAdvance = true
                 },
-                // 4: sudah scan 2 - AR Result Back Button
+                // 4: AR Result - Circular cutout locked precisely on Back button
                 new StepSpec
                 {
                     screen = TutorialTargetScreen.ARResult,
                     body = "3D AR mu telah muncul, silahkan scroll bar dibawah untuk melihat deskripsi, lalu tekan tombol dikiri atas jika ingin kembali",
                     tooltipCenterX = 0f,
-                    tooltipTopY = 251f,
+                    tooltipTopY = 246f,
                     tooltipWidth = 332f,
                     tooltipHeight = 92f,
                     useSlideUpMotion = false,
                     spotlightPadding = 6f,
+                    circularCutout = true,
+                    cornerRadiusPx = 22f,
                     showNextArrow = true,
                     allowTapSpotlightToAdvance = true
                 },
-                // 5: homescreen 3 - Koleksi Menu Card (Figma motion: slide up -41px!)
+                // 5: homescreen 3 - Koleksi Budaya card rounded cutout
                 new StepSpec
                 {
                     screen = TutorialTargetScreen.Home,
                     body = "Kemudian kamu bisa mengecek semua kartu yang telah di scan pada koleksi budaya",
                     tooltipCenterX = 0f,
-                    tooltipTopY = 353f,
+                    tooltipTopY = 334f,
                     tooltipWidth = 332f,
                     tooltipHeight = 76f,
                     useSlideUpMotion = true,
-                    spotlightPadding = 5f,
+                    spotlightPadding = 4f,
+                    circularCutout = false,
+                    cornerRadiusPx = 17f,
                     showNextArrow = true,
                     allowTapSpotlightToAdvance = true
                 },
-                // 6: homescreen 4 - Cara Pakai Menu Card
+                // 6: homescreen 4 - Cara Pakai card rounded cutout
                 new StepSpec
                 {
                     screen = TutorialTargetScreen.Home,
                     body = "Tekan cara pakai untuk melihat panduan scan AR",
                     tooltipCenterX = 0f,
-                    tooltipTopY = 352f,
+                    tooltipTopY = 334f,
                     tooltipWidth = 332f,
                     tooltipHeight = 76f,
                     useSlideUpMotion = false,
-                    spotlightPadding = 5f,
+                    spotlightPadding = 4f,
+                    circularCutout = false,
+                    cornerRadiusPx = 17f,
                     showNextArrow = true,
                     allowTapSpotlightToAdvance = true
                 },
@@ -223,6 +276,8 @@ namespace NyawangSunda.UI
                     tooltipHeight = 76f,
                     useSlideUpMotion = false,
                     spotlightPadding = 0f,
+                    circularCutout = false,
+                    cornerRadiusPx = 0f,
                     showNextArrow = false,
                     allowTapSpotlightToAdvance = false
                 }
@@ -232,6 +287,8 @@ namespace NyawangSunda.UI
         public void BeginTutorial()
         {
             EnsureStepData();
+            EnsureRuntimeMaterial();
+            _hasAnimatedHoleInitialized = false;
             _currentStep = 0;
             gameObject.SetActive(true);
             ApplyStep(_currentStep);
@@ -256,46 +313,39 @@ namespace NyawangSunda.UI
             OnTutorialCompleted?.Invoke();
         }
 
-        private void OnRectTransformDimensionsChange()
+        private void LateUpdate()
         {
-            if (gameObject.activeInHierarchy && _steps != null && _currentStep >= 0 && _currentStep < _steps.Length)
-            {
-                UpdateSpotlightCutout(_currentStep, _steps[_currentStep]);
-            }
-        }
+            if (!gameObject.activeInHierarchy || _steps == null || _currentStep < 0 || _currentStep >= _steps.Length)
+                return;
 
-        private void Update()
-        {
             if (nextArrowRect != null && nextArrowRect.gameObject.activeInHierarchy)
             {
-                float nudge = Mathf.Sin(Time.unscaledTime * 5.2f) * 2.8f;
+                float nudge = Mathf.Sin(Time.unscaledTime * 5.2f) * 2.6f;
                 nextArrowRect.anchoredPosition = new Vector2(-16f + nudge, 12f);
             }
 
             if (tooltipBoxRect != null)
             {
-                if (_tooltipGlowOuter == null)
+                if (_tooltipGlowImage == null)
                 {
-                    Transform gOut = tooltipBoxRect.Find("TooltipGlow");
-                    if (gOut != null) _tooltipGlowOuter = gOut.GetComponent<Image>();
-                    Transform gIn = tooltipBoxRect.Find("TooltipGlowCore");
-                    if (gIn != null) _tooltipGlowInner = gIn.GetComponent<Image>();
+                    Transform g = tooltipBoxRect.Find("TooltipGlow");
+                    if (g != null) _tooltipGlowImage = g.GetComponent<Image>();
                 }
-
-                float pulse = 0.90f + 0.10f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.4f));
-                if (_tooltipGlowOuter != null)
+                if (_tooltipGlowImage != null)
                 {
-                    Color c = _tooltipGlowOuter.color;
-                    c.a = 0.93f * pulse;
-                    _tooltipGlowOuter.color = c;
-                }
-                if (_tooltipGlowInner != null)
-                {
-                    Color c = _tooltipGlowInner.color;
-                    c.a = pulse;
-                    _tooltipGlowInner.color = c;
+                    RectTransform gRt = _tooltipGlowImage.rectTransform;
+                    if (_tooltipGlowImage.material != null && _tooltipGlowImage.material.HasProperty("_GlowSpreadPx"))
+                    {
+                        _tooltipGlowImage.material.SetVector("_QuadSizePx", new Vector4(gRt.rect.width > 1f ? gRt.rect.width : 400f, gRt.rect.height > 1f ? gRt.rect.height : 144f, 0f, 0f));
+                        _tooltipGlowImage.material.SetVector("_InnerSizePx", new Vector4(tooltipBoxRect.rect.width > 1f ? tooltipBoxRect.rect.width : 332f, tooltipBoxRect.rect.height > 1f ? tooltipBoxRect.rect.height : 76f, 0f, 0f));
+                    }
+                    Color c = _tooltipGlowImage.color;
+                    c.a = 0.80f + 0.14f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.3f));
+                    _tooltipGlowImage.color = c;
                 }
             }
+
+            UpdateSpotlightLive(_currentStep, _steps[_currentStep], false);
         }
 
         private void ApplyStep(int index)
@@ -318,7 +368,7 @@ namespace NyawangSunda.UI
             }
             if (nextArrowRect != null) nextArrowRect.gameObject.SetActive(!isLastStep && step.showNextArrow);
 
-            UpdateSpotlightCutout(index, step);
+            UpdateSpotlightLive(index, step, !_hasAnimatedHoleInitialized);
 
             if (tooltipBoxRect != null)
             {
@@ -330,10 +380,10 @@ namespace NyawangSunda.UI
                 {
                     if (_stepAnimCo != null) StopCoroutine(_stepAnimCo);
                     Vector2 startPos = step.useSlideUpMotion
-                        ? new Vector2(step.tooltipCenterX, -(step.tooltipTopY + 41f))
-                        : new Vector2(step.tooltipCenterX, -(step.tooltipTopY + 14f));
+                        ? new Vector2(step.tooltipCenterX, -(step.tooltipTopY + 34f))
+                        : new Vector2(step.tooltipCenterX, -(step.tooltipTopY + 12f));
                     _stepAnimCo = StartCoroutine(NyawangUIAnimator.AnimateCardSpringIn(
-                        tooltipBoxRect, cg, startPos, targetPos, 0.36f, 0f, 0.95f));
+                        tooltipBoxRect, cg, startPos, targetPos, 0.34f, 0f, 0.96f));
                 }
                 else
                 {
@@ -343,13 +393,16 @@ namespace NyawangSunda.UI
             }
         }
 
-        private void UpdateSpotlightCutout(int stepIndex, StepSpec step)
+        private void UpdateSpotlightLive(int stepIndex, StepSpec step, bool instant)
         {
             if (_overlayRt == null) _overlayRt = GetComponent<RectTransform>();
-            if (_overlayRt == null || dimTop == null || dimBottom == null || dimLeft == null || dimRight == null)
-            {
-                return;
-            }
+            if (_overlayRt == null) return;
+            EnsureRuntimeMaterial();
+
+            float fullW = _overlayRt.rect.width > 10f ? _overlayRt.rect.width : 412f;
+            float fullH = _overlayRt.rect.height > 10f ? _overlayRt.rect.height : 917f;
+            float halfW = fullW * 0.5f;
+            float halfH = fullH * 0.5f;
 
             RectTransform target = stepIndex switch
             {
@@ -361,72 +414,89 @@ namespace NyawangSunda.UI
                 _ => null
             };
 
-            float fullW = _overlayRt.rect.width > 10f ? _overlayRt.rect.width : 412f;
-            float fullH = _overlayRt.rect.height > 10f ? _overlayRt.rect.height : 917f;
+            bool targetActive = target != null && target.gameObject.activeInHierarchy;
+            Vector2 desiredCenter = new Vector2(halfW, halfH);
+            Vector2 desiredHalfSize = new Vector2(20f, 20f);
+            float desiredRadius = 20f;
+            float desiredHasHole = 0f;
 
-            if (target == null)
+            if (targetActive)
             {
-                // Full screen dim using dimTop; hide side/bottom/highlight
-                SetRectOffsets(dimTop, 0f, 0f, 0f, 0f);
-                dimTop.gameObject.SetActive(true);
-                dimBottom.gameObject.SetActive(false);
-                dimLeft.gameObject.SetActive(false);
-                dimRight.gameObject.SetActive(false);
-                if (spotlightHighlightFrame != null) spotlightHighlightFrame.gameObject.SetActive(false);
-                if (spotlightTapButton != null) spotlightTapButton.gameObject.SetActive(false);
-                return;
+                Canvas.ForceUpdateCanvases();
+                Vector3[] corners = new Vector3[4];
+                target.GetWorldCorners(corners);
+                Vector2 bl = _overlayRt.InverseTransformPoint(corners[0]);
+                Vector2 tr = _overlayRt.InverseTransformPoint(corners[2]);
+
+                // Convert local center-pivot coords to [0..fullW, 0..fullH] bottom-left origin matching UVs
+                float xMin = bl.x + halfW - step.spotlightPadding;
+                float xMax = tr.x + halfW + step.spotlightPadding;
+                float yMin = bl.y + halfH - step.spotlightPadding;
+                float yMax = tr.y + halfH + step.spotlightPadding;
+
+                desiredCenter = new Vector2((xMin + xMax) * 0.5f, (yMin + yMax) * 0.5f);
+                desiredHalfSize = new Vector2(Mathf.Max(4f, (xMax - xMin) * 0.5f), Mathf.Max(4f, (yMax - yMin) * 0.5f));
+                desiredRadius = step.circularCutout
+                    ? Mathf.Max(desiredHalfSize.x, desiredHalfSize.y)
+                    : step.cornerRadiusPx;
+                if (step.circularCutout)
+                {
+                    float r = Mathf.Max(desiredHalfSize.x, desiredHalfSize.y);
+                    desiredHalfSize = new Vector2(r, r);
+                    desiredRadius = r;
+                }
+                desiredHasHole = 1f;
             }
 
-            Canvas.ForceUpdateCanvases();
-            Vector3[] corners = new Vector3[4];
-            target.GetWorldCorners(corners);
-            Vector2 bl = _overlayRt.InverseTransformPoint(corners[0]);
-            Vector2 tr = _overlayRt.InverseTransformPoint(corners[2]);
-
-            float halfW = fullW * 0.5f;
-            float halfH = fullH * 0.5f;
-            float pad = step.spotlightPadding;
-
-            // Convert from overlay-center coords to top-left [0..fullW, 0..fullH]
-            float holeLeft = Mathf.Clamp(bl.x + halfW - pad, 0f, fullW);
-            float holeRight = Mathf.Clamp(tr.x + halfW + pad, 0f, fullW);
-            float holeBottom = Mathf.Clamp(bl.y + halfH - pad, 0f, fullH);
-            float holeTop = Mathf.Clamp(tr.y + halfH + pad, 0f, fullH);
-
-            dimTop.gameObject.SetActive(true);
-            dimBottom.gameObject.SetActive(true);
-            dimLeft.gameObject.SetActive(true);
-            dimRight.gameObject.SetActive(true);
-
-            // Top band spans full width from holeTop up to top edge (offsetBottom = holeTop, offsetTop = 0)
-            SetRectOffsets(dimTop, 0f, 0f, holeTop, 0f);
-            // Bottom band spans full width from 0 up to holeBottom (offsetBottom = 0, offsetTop = fullH - holeBottom)
-            SetRectOffsets(dimBottom, 0f, 0f, 0f, fullH - holeBottom);
-            // Left band between holeBottom and holeTop
-            SetRectOffsets(dimLeft, 0f, fullW - holeLeft, holeBottom, fullH - holeTop);
-            // Right band between holeBottom and holeTop
-            SetRectOffsets(dimRight, holeRight, 0f, holeBottom, fullH - holeTop);
-
-            if (spotlightHighlightFrame != null)
+            if (instant || !Application.isPlaying)
             {
-                spotlightHighlightFrame.gameObject.SetActive(true);
-                SetRectOffsets(spotlightHighlightFrame, holeLeft - 2f, fullW - holeRight - 2f, holeBottom - 2f, fullH - holeTop - 2f);
+                _hasAnimatedHoleInitialized = true;
+                _curHoleCenter = desiredCenter;
+                _curHoleHalfSize = desiredHalfSize;
+                _curCornerRadius = desiredRadius;
+                _curHasHole = desiredHasHole;
+                _velHoleCenter = Vector2.zero;
+                _velHoleHalfSize = Vector2.zero;
+                _velCornerRadius = 0f;
+                _velHasHole = 0f;
             }
+            else
+            {
+                // Snap rapidly onto moving screen transitions while smoothly morphing between steps
+                float smooth = 0.055f;
+                _curHoleCenter = Vector2.SmoothDamp(_curHoleCenter, desiredCenter, ref _velHoleCenter, smooth, Mathf.Infinity, Time.unscaledDeltaTime);
+                _curHoleHalfSize = Vector2.SmoothDamp(_curHoleHalfSize, desiredHalfSize, ref _velHoleHalfSize, smooth, Mathf.Infinity, Time.unscaledDeltaTime);
+                _curCornerRadius = Mathf.SmoothDamp(_curCornerRadius, desiredRadius, ref _velCornerRadius, smooth, Mathf.Infinity, Time.unscaledDeltaTime);
+                _curHasHole = Mathf.SmoothDamp(_curHasHole, desiredHasHole, ref _velHasHole, 0.08f, Mathf.Infinity, Time.unscaledDeltaTime);
+            }
+
+            if (_runtimeSpotlightMat != null)
+            {
+                _runtimeSpotlightMat.SetVector(PropViewportSizePx, new Vector4(fullW, fullH, 0f, 0f));
+                _runtimeSpotlightMat.SetVector(PropHoleCenterPx, new Vector4(_curHoleCenter.x, _curHoleCenter.y, 0f, 0f));
+                _runtimeSpotlightMat.SetVector(PropHoleHalfSizePx, new Vector4(_curHoleHalfSize.x, _curHoleHalfSize.y, 0f, 0f));
+                _runtimeSpotlightMat.SetFloat(PropHoleCornerRadiusPx, _curCornerRadius);
+                _runtimeSpotlightMat.SetFloat(PropEdgeFeatherPx, 5.5f);
+                _runtimeSpotlightMat.SetFloat(PropRimWidthPx, 16f);
+                _runtimeSpotlightMat.SetFloat(PropHasHole, _curHasHole);
+
+                float rimPulse = 0.36f + 0.14f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.5f));
+                _runtimeSpotlightMat.SetColor(PropRimColor, new Color(1f, 0.96f, 0.78f, rimPulse));
+            }
+
             if (spotlightTapButton != null)
             {
-                spotlightTapButton.gameObject.SetActive(step.allowTapSpotlightToAdvance);
-                RectTransform tapRt = spotlightTapButton.GetComponent<RectTransform>();
-                SetRectOffsets(tapRt, holeLeft, fullW - holeRight, holeBottom, fullH - holeTop);
+                spotlightTapButton.gameObject.SetActive(targetActive && step.allowTapSpotlightToAdvance);
+                if (targetActive && step.allowTapSpotlightToAdvance)
+                {
+                    RectTransform tapRt = spotlightTapButton.GetComponent<RectTransform>();
+                    tapRt.anchorMin = Vector2.zero;
+                    tapRt.anchorMax = Vector2.zero;
+                    tapRt.pivot = new Vector2(0.5f, 0.5f);
+                    tapRt.anchoredPosition = desiredCenter;
+                    tapRt.sizeDelta = desiredHalfSize * 2f;
+                }
             }
-        }
-
-        private static void SetRectOffsets(RectTransform rt, float left, float right, float bottom, float top)
-        {
-            rt.anchorMin = Vector2.zero;
-            rt.anchorMax = Vector2.one;
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.offsetMin = new Vector2(left, bottom);
-            rt.offsetMax = new Vector2(-right, -top);
         }
     }
 }

@@ -74,7 +74,7 @@ namespace NyawangSunda.Editor
             else if (normalizedPath.EndsWith("Shape_SoftShadow15.png"))
                 settings.spriteBorder = new Vector4(68f, 68f, 68f, 68f);
             else if (normalizedPath.EndsWith("Shape_AmbientGlow.png"))
-                settings.spriteBorder = new Vector4(84f, 84f, 84f, 84f);
+                settings.spriteBorder = new Vector4(196f, 196f, 196f, 196f);
 
             importer.SetTextureSettings(settings);
         }
