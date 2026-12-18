@@ -180,8 +180,20 @@ namespace NyawangSunda.Editor
             SplashScreenController splashCtrl = BuildSplashScreen(phoneViewport.transform);
             HomeScreenController homeCtrl = BuildHomeScreen(phoneViewport.transform, out RectTransform homeKoleksiCardRt, out RectTransform homeCaraPakaiCardRt);
             CatalogScreenController catalogCtrl = BuildCatalogScreen(phoneViewport.transform);
-            CameraARController cameraCtrl = BuildCameraARScreen(phoneViewport.transform, arBridge, viewportFitter, out RectTransform camShutterRt);
+            CameraARController cameraCtrl = BuildCameraARScreen(
+                phoneViewport.transform,
+                arBridge,
+                viewportFitter,
+                stageRt,
+                out RectTransform camShutterRt,
+                out RawImage liveOverlayRaw,
+                out GameObject liveCardBar,
+                out TMP_Text liveCardTitleTxt,
+                out Button liveCardDetailBtn,
+                out Button liveCardCloseBtn);
             ARResultController resultCtrl = BuildARResultScreen(phoneViewport.transform, stageRt, modelSpinRoot, senjataModel, batikModel, rumahModel, out RectTransform arBackRt);
+            resultCtrl.ConfigurePedestal(modelSpinRoot.Find("PedestalBase")?.gameObject, modelSpinRoot.Find("PedestalTrim")?.gameObject);
+            cameraCtrl.ConfigureLiveAROverlay(liveOverlayRaw, resultCtrl, liveCardBar, liveCardTitleTxt, liveCardDetailBtn, liveCardCloseBtn);
             CreditScreenController creditCtrl = BuildCreditScreen(phoneViewport.transform);
 
             // 6. Overlays & Taskbar
@@ -842,7 +854,13 @@ namespace NyawangSunda.Editor
             Transform parent,
             VuforiaARBridge arBridge,
             ResponsiveViewportFitter viewportFitter,
-            out RectTransform shutterRtOut)
+            RenderTexture stageRt,
+            out RectTransform shutterRtOut,
+            out RawImage liveOverlayRawOut,
+            out GameObject liveActionBarOut,
+            out TMP_Text liveTitleOut,
+            out Button liveDetailBtnOut,
+            out Button liveCloseBtnOut)
         {
             GameObject root = CreatePanel("Screen_CameraAR", parent, Color.black);
             StretchFull(root.GetComponent<RectTransform>());
@@ -858,6 +876,20 @@ namespace NyawangSunda.Editor
             rawCamGo.transform.SetParent(root.transform, false);
             StretchFull(rawCamGo.GetComponent<RectTransform>());
             rawCamGo.SetActive(false);
+
+            // Live 3D AR Model Overlay hovering directly on top of detected physical/virtual card
+            GameObject liveOverlayGo = new GameObject("LiveARModelViewport", typeof(RectTransform), typeof(RawImage));
+            liveOverlayGo.transform.SetParent(root.transform, false);
+            RectTransform liveRt = liveOverlayGo.GetComponent<RectTransform>();
+            liveRt.anchorMin = new Vector2(0.5f, 0.5f);
+            liveRt.anchorMax = new Vector2(0.5f, 0.5f);
+            liveRt.pivot = new Vector2(0.5f, 0.5f);
+            liveRt.anchoredPosition = new Vector2(0f, 36f);
+            liveRt.sizeDelta = new Vector2(260f, 460f);
+            liveOverlayRawOut = liveOverlayGo.GetComponent<RawImage>();
+            liveOverlayRawOut.texture = stageRt;
+            liveOverlayRawOut.raycastTarget = true;
+            liveOverlayGo.SetActive(false);
 
             // Reticle Scan Frame (transparent center & corners, exact Figma 75, 313, 262x229)
             GameObject reticleGo = CreateSpriteImage("Reticle_ScanFrame", root.transform, "05_CameraAR/Reticle_ScanFrame.png", true);
@@ -916,6 +948,35 @@ namespace NyawangSunda.Editor
             Button btnMirror = CreateShapeButton("Btn_Camera_Mirror", root.transform, ShapeCapsule, "Flip", 10.5f, Color.white, new Color32(0x1D, 0x16, 0x13, 0xB8));
             SetTopRightRect(btnMirror.GetComponent<RectTransform>(), 238f, 46f, 46f, 31f);
             TMP_Text mirrorLabel = btnMirror.GetComponentInChildren<TMP_Text>();
+
+            // Floating action bar shown when a card is actively tracked live in AR above camera
+            liveActionBarOut = CreateShapePanel("LiveARActionBar", root.transform, ShapeCapsule, new Color32(0x1E, 0x14, 0x11, 0xEB));
+            RectTransform liveBarRt = liveActionBarOut.GetComponent<RectTransform>();
+            SetBottomCenterRect(liveBarRt, 0f, 154f, 344f, 44f);
+            GameObject liveTitleGo = CreateText("LiveARTitle", liveActionBarOut.transform, "Objek 3D AR", 12f, FontStyles.Bold, GoldAccent, TextAlignmentOptions.Left);
+            RectTransform lTitleRt = liveTitleGo.GetComponent<RectTransform>();
+            lTitleRt.anchorMin = new Vector2(0f, 0f);
+            lTitleRt.anchorMax = new Vector2(1f, 1f);
+            lTitleRt.offsetMin = new Vector2(16f, 4f);
+            lTitleRt.offsetMax = new Vector2(-146f, -4f);
+            liveTitleOut = liveTitleGo.GetComponent<TMP_Text>();
+
+            liveDetailBtnOut = CreateShapeButton("Btn_LiveAR_Detail", liveActionBarOut.transform, ShapeCapsule, "Lihat Info", 11f, Color.white, Terracotta);
+            RectTransform lDetRt = liveDetailBtnOut.GetComponent<RectTransform>();
+            lDetRt.anchorMin = new Vector2(1f, 0.5f);
+            lDetRt.anchorMax = new Vector2(1f, 0.5f);
+            lDetRt.pivot = new Vector2(1f, 0.5f);
+            lDetRt.anchoredPosition = new Vector2(-42f, 0f);
+            lDetRt.sizeDelta = new Vector2(96f, 30f);
+
+            liveCloseBtnOut = CreateSpriteButton("Btn_LiveAR_Close", liveActionBarOut.transform, LoadSprite("00_Shared/Buttons/Btn_Close.png"), true);
+            RectTransform lClsRt = liveCloseBtnOut.GetComponent<RectTransform>();
+            lClsRt.anchorMin = new Vector2(1f, 0.5f);
+            lClsRt.anchorMax = new Vector2(1f, 0.5f);
+            lClsRt.pivot = new Vector2(1f, 0.5f);
+            lClsRt.anchoredPosition = new Vector2(-10f, 0f);
+            lClsRt.sizeDelta = new Vector2(24f, 24f);
+            liveActionBarOut.SetActive(false);
 
             // Simulasi Pilih Kartu Drawer
             GameObject simDrawer = CreateShapePanel("SimDrawer", root.transform, ShapeRounded15, new Color32(0x1D, 0x16, 0x13, 0xF2));

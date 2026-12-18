@@ -39,6 +39,14 @@ namespace NyawangSunda.UI
         [SerializeField] private Transform simListContainer;
         [SerializeField] private Button simItemButtonTemplate;
 
+        [Header("Live 3D AR Card Overlay")]
+        [SerializeField] private RawImage liveAROverlayRaw;
+        [SerializeField] private ARResultController arResultController;
+        [SerializeField] private GameObject liveCardActionBar;
+        [SerializeField] private TMP_Text liveCardTitleLabel;
+        [SerializeField] private Button liveDetailButton;
+        [SerializeField] private Button liveCloseButton;
+
         private readonly List<CulturalItemData> _items = new List<CulturalItemData>();
         private readonly List<Button> _spawnedDrawerButtons = new List<Button>();
         private readonly List<int> _orderedNativeIndices = new List<int>();
@@ -65,6 +73,10 @@ namespace NyawangSunda.UI
         private string _pendingMatchId;
         private int _pendingMatchHits;
         private float _lastMatchCandidateTime;
+        private CulturalItemData _activeLiveItem;
+        private float _lastLiveTrackSeenTime;
+        private Vector2 _targetLivePos;
+        private Vector2 _targetLiveSize = new Vector2(240f, 437f);
         private ViewportOrientationMode _cameraOrientationPref = ViewportOrientationMode.Auto;
         private bool _lastAppliedLandscape;
         private bool _isScanning;
@@ -86,6 +98,7 @@ namespace NyawangSunda.UI
 
         public event Action OnBackRequested;
         public event Action<CulturalItemData> OnCardScanned;
+        public event Action<CulturalItemData> OnCardUnlockedSilent;
 
         public void Configure(
             RawImage camRaw,
@@ -144,6 +157,22 @@ namespace NyawangSunda.UI
             mirrorToggleLabel = mirrorLbl;
         }
 
+        public void ConfigureLiveAROverlay(
+            RawImage overlayRaw,
+            ARResultController resultCtrl,
+            GameObject actionBar,
+            TMP_Text titleTxt,
+            Button detailBtn,
+            Button closeBtn)
+        {
+            liveAROverlayRaw = overlayRaw;
+            arResultController = resultCtrl;
+            liveCardActionBar = actionBar;
+            liveCardTitleLabel = titleTxt;
+            liveDetailButton = detailBtn;
+            liveCloseButton = closeBtn;
+        }
+
         public void ConfigureARIntegration(Image rootBgImage, VuforiaARBridge bridge)
         {
             screenBackgroundImage = rootBgImage;
@@ -163,6 +192,16 @@ namespace NyawangSunda.UI
             if (rotateCorrectionButton != null) rotateCorrectionButton.onClick.AddListener(CycleManualRotationOffset);
             if (mirrorToggleButton != null) mirrorToggleButton.onClick.AddListener(ToggleManualMirror);
             if (simDrawerCloseButton != null) simDrawerCloseButton.onClick.AddListener(() => SetDrawerOpen(false));
+            if (liveDetailButton != null) liveDetailButton.onClick.AddListener(HandleLiveDetailClicked);
+            if (liveCloseButton != null) liveCloseButton.onClick.AddListener(ClearLiveAROverlay);
+
+            if (liveAROverlayRaw != null)
+            {
+                ARStageDragHandler drag = liveAROverlayRaw.GetComponent<ARStageDragHandler>();
+                if (drag == null) drag = liveAROverlayRaw.gameObject.AddComponent<ARStageDragHandler>();
+                drag.OnDragged += delta => arResultController?.DragLiveModel(delta);
+                drag.OnDoubleTapped += () => arResultController?.ResetRotation();
+            }
 
             if (viewportFitter == null) viewportFitter = FindFirstObjectByType<ResponsiveViewportFitter>();
             if (viewportFitter != null)
@@ -226,6 +265,7 @@ namespace NyawangSunda.UI
             _pendingMatchId = null;
             _pendingMatchHits = 0;
             _nextMarkerScanTime = Time.unscaledTime + 0.35f;
+            ClearLiveAROverlay();
             if (reticleImage != null) reticleImage.color = Color.white;
             SetDrawerOpen(false, true);
             if (utilityButton != null) utilityButton.transform.localRotation = Quaternion.identity;
@@ -271,6 +311,7 @@ namespace NyawangSunda.UI
             _drawerCo = null;
             _flipSpinCo = null;
             _isScanning = false;
+            ClearLiveAROverlay();
             StopWebcam();
             if (vuforiaBridge != null) vuforiaBridge.DeactivateAR();
             if (screenBackgroundImage != null) screenBackgroundImage.color = Color.black;
@@ -333,6 +374,89 @@ namespace NyawangSunda.UI
                     RunLiveMarkerDetectionTick();
                 }
             }
+
+            UpdateLiveAROverlayMotion();
+        }
+
+        private void UpdateLiveAROverlayMotion()
+        {
+            if (_activeLiveItem == null) return;
+
+            if (liveAROverlayRaw != null && liveAROverlayRaw.gameObject.activeSelf)
+            {
+                arResultController?.StepLiveSpin(Time.unscaledDeltaTime);
+                RectTransform rt = liveAROverlayRaw.rectTransform;
+                float lerpT = 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime);
+                rt.anchoredPosition = Vector2.Lerp(rt.anchoredPosition, _targetLivePos, lerpT);
+                rt.sizeDelta = Vector2.Lerp(rt.sizeDelta, _targetLiveSize, lerpT);
+            }
+
+            if (!_usingVuforia && (Time.unscaledTime - _lastLiveTrackSeenTime) > 2.2f)
+            {
+                ClearLiveAROverlay();
+            }
+        }
+
+        private void ActivateLiveAROverlay(CulturalItemData item, Vector2 cardCenter, float cardHeight, bool showScreenOverlayModel)
+        {
+            if (item == null) return;
+            bool isSame = _activeLiveItem != null && _activeLiveItem.id == item.id;
+            _activeLiveItem = item;
+            _lastLiveTrackSeenTime = Time.unscaledTime;
+
+            if (!isSame)
+            {
+                OnCardUnlockedSilent?.Invoke(item);
+                if (showScreenOverlayModel && arResultController != null)
+                {
+                    arResultController.ShowLiveCardModel(item);
+                }
+            }
+
+            float targetH = Mathf.Clamp(cardHeight * 1.60f, 280f, 540f);
+            float targetW = targetH * (720f / 1312f) * 1.15f;
+            _targetLiveSize = new Vector2(targetW, targetH);
+            _targetLivePos = cardCenter + new Vector2(0f, cardHeight * 0.14f);
+
+            if (liveAROverlayRaw != null)
+            {
+                if (showScreenOverlayModel)
+                {
+                    if (!liveAROverlayRaw.gameObject.activeSelf)
+                    {
+                        liveAROverlayRaw.rectTransform.anchoredPosition = _targetLivePos;
+                        liveAROverlayRaw.rectTransform.sizeDelta = _targetLiveSize;
+                        liveAROverlayRaw.gameObject.SetActive(true);
+                    }
+                }
+                else
+                {
+                    liveAROverlayRaw.gameObject.SetActive(false);
+                }
+            }
+
+            if (liveCardActionBar != null) liveCardActionBar.SetActive(true);
+            if (liveCardTitleLabel != null) liveCardTitleLabel.text = $"{item.title} • 3D AR";
+            if (reticleImage != null) reticleImage.color = new Color(0.24f, 0.85f, 0.48f, isSame ? 0.25f : 0.70f);
+            if (hintStatusText != null) hintStatusText.text = $"3D {item.title} di atas kartu • Geser objek untuk putar";
+        }
+
+        public void ClearLiveAROverlay()
+        {
+            _activeLiveItem = null;
+            if (liveAROverlayRaw != null) liveAROverlayRaw.gameObject.SetActive(false);
+            if (liveCardActionBar != null) liveCardActionBar.SetActive(false);
+            if (reticleImage != null) reticleImage.color = Color.white;
+            arResultController?.SetPedestalVisible(true);
+            if (gameObject.activeInHierarchy) RefreshActiveCameraStatusHint();
+        }
+
+        private void HandleLiveDetailClicked()
+        {
+            if (_activeLiveItem == null || _isScanning) return;
+            CulturalItemData target = _activeLiveItem;
+            ClearLiveAROverlay();
+            TriggerSimulatedScan(target);
         }
 
         private void RunLiveMarkerDetectionTick()
@@ -419,6 +543,16 @@ namespace NyawangSunda.UI
 
             if (matched && match != null)
             {
+                bool alreadyTrackingSame = _activeLiveItem != null && _activeLiveItem.id == match.id;
+                if (alreadyTrackingSame)
+                {
+                    _pendingMatchId = match.id;
+                    _pendingMatchHits = 2;
+                    _lastMatchCandidateTime = now;
+                    ActivateLiveAROverlay(match, _markerDetector.LastDetectedCenter, _markerDetector.LastDetectedHeight, true);
+                    return;
+                }
+
                 if (_pendingMatchId == match.id && (now - _lastMatchCandidateTime) < 0.85f)
                 {
                     _pendingMatchHits++;
@@ -434,9 +568,7 @@ namespace NyawangSunda.UI
                 {
                     _pendingMatchHits = 0;
                     _pendingMatchId = null;
-                    reticleImage.color = new Color32(0x3B, 0xD1, 0x6F, 0xFF);
-                    if (hintStatusText != null) hintStatusText.text = $"Terdeteksi: {match.title}!";
-                    TriggerSimulatedScan(match);
+                    ActivateLiveAROverlay(match, _markerDetector.LastDetectedCenter, _markerDetector.LastDetectedHeight, true);
                 }
                 else
                 {
@@ -448,8 +580,11 @@ namespace NyawangSunda.UI
             {
                 _pendingMatchHits = 0;
                 _pendingMatchId = null;
-                reticleImage.color = Color.white;
-                RefreshActiveCameraStatusHint();
+                if (_activeLiveItem == null)
+                {
+                    reticleImage.color = Color.white;
+                    RefreshActiveCameraStatusHint();
+                }
             }
         }
 
@@ -595,7 +730,7 @@ namespace NyawangSunda.UI
         {
             if (!_isScanning && item != null)
             {
-                TriggerSimulatedScan(item);
+                ActivateLiveAROverlay(item, Vector2.zero, 260f, false);
             }
         }
 
@@ -971,7 +1106,7 @@ namespace NyawangSunda.UI
 
         private string GetMirrorPrefKey(string devName)
         {
-            return "NyawangCamMirrorFix_" + (string.IsNullOrEmpty(devName) ? "default" : devName);
+            return "NyawangCamMirrorH_v2_" + (string.IsNullOrEmpty(devName) ? "default" : devName);
         }
 
         private void LoadSavedRotationOffsetForDevice(string devName)
@@ -1189,6 +1324,16 @@ namespace NyawangSunda.UI
                 hintPillRect.sizeDelta = isLandscape ? new Vector2(280f, 28f) : new Vector2(284f, 30f);
             }
 
+            if (liveCardActionBar != null)
+            {
+                RectTransform barRt = liveCardActionBar.GetComponent<RectTransform>();
+                barRt.anchorMin = new Vector2(0.5f, 0f);
+                barRt.anchorMax = new Vector2(0.5f, 0f);
+                barRt.pivot = new Vector2(0.5f, 0f);
+                barRt.anchoredPosition = isLandscape ? new Vector2(0f, 52f) : new Vector2(0f, 154f);
+                barRt.sizeDelta = isLandscape ? new Vector2(320f, 40f) : new Vector2(344f, 44f);
+            }
+
             if (reticleImage != null)
             {
                 RectTransform rt = reticleImage.rectTransform;
@@ -1308,11 +1453,23 @@ namespace NyawangSunda.UI
             rt.sizeDelta = new Vector2(finalW, finalH);
             rt.localEulerAngles = new Vector3(0f, 0f, -rot);
 
-            float u = mirrorX ? 1f : 0f;
-            float uw = mirrorX ? -1f : 1f;
-            float v = flipY ? 1f : 0f;
-            float vh = flipY ? -1f : 1f;
-            cameraRawImage.uvRect = new Rect(u, v, uw, vh);
+            cameraRawImage.uvRect = ComputePreviewUvRect(rot, flipY, mirrorX);
+        }
+
+        public static Rect ComputePreviewUvRect(int rot, bool flipY, bool mirrorX)
+        {
+            bool rotated = rot == 90 || rot == 270;
+            // When RawImage is rotated 90 or 270 deg for Portrait display, texture V runs along screen X
+            // and texture U runs along screen Y. Apply screen-space horizontal mirror on V when rotated,
+            // and on U when unrotated (Landscape), so Left<->Right mirror never flips upside down!
+            bool effectiveFlipU = !rotated && mirrorX;
+            bool effectiveFlipV = flipY ^ (rotated && mirrorX);
+
+            float u = effectiveFlipU ? 1f : 0f;
+            float uw = effectiveFlipU ? -1f : 1f;
+            float v = effectiveFlipV ? 1f : 0f;
+            float vh = effectiveFlipV ? -1f : 1f;
+            return new Rect(u, v, uw, vh);
         }
 
         private void ShowFallbackBackdrop(string statusMessage)

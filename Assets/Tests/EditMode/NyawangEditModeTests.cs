@@ -172,6 +172,33 @@ namespace NyawangSunda.Tests.EditMode
             Assert.IsNotNull(FindDeepChild(camTr, "Btn_Camera_Orientation"), "CameraAR must expose Btn_Camera_Orientation.");
             Assert.IsNotNull(FindDeepChild(camTr, "Btn_Camera_Rotate90"), "CameraAR must expose Btn_Camera_Rotate90.");
             Assert.IsNotNull(FindDeepChild(camTr, "Btn_Camera_Mirror"), "CameraAR must expose Btn_Camera_Mirror.");
+            Assert.IsNotNull(FindDeepChild(camTr, "LiveARModelViewport"), "CameraAR must expose LiveARModelViewport for hovering 3D models on cards.");
+            Assert.IsNotNull(FindDeepChild(camTr, "LiveARActionBar"), "CameraAR must expose LiveARActionBar.");
+            Assert.IsNotNull(FindDeepChild(camTr, "Btn_LiveAR_Detail"), "CameraAR must expose Btn_LiveAR_Detail.");
+            Assert.IsNotNull(FindDeepChild(camTr, "Btn_LiveAR_Close"), "CameraAR must expose Btn_LiveAR_Close.");
+
+            Rect uvPortraitMirrored = CameraARController.ComputePreviewUvRect(270, false, true);
+            Assert.AreEqual(1f, uvPortraitMirrored.width, 0.001f, "Portrait 270 screen horizontal mirror must not flip U vertically.");
+            Assert.AreEqual(-1f, uvPortraitMirrored.height, 0.001f, "Portrait 270 screen horizontal mirror must flip V horizontally.");
+
+            Rect uvLandscapeMirrored = CameraARController.ComputePreviewUvRect(0, false, true);
+            Assert.AreEqual(-1f, uvLandscapeMirrored.width, 0.001f, "Landscape 0 screen horizontal mirror must flip U.");
+            Assert.AreEqual(1f, uvLandscapeMirrored.height, 0.001f, "Landscape 0 screen horizontal mirror must not flip V.");
+
+            ARResultController arCtrl = arResultTr.GetComponent<ARResultController>();
+            Assert.IsNotNull(arCtrl);
+            GameObject pedBase = GameObject.Find("PedestalBase");
+            GameObject pedTrim = GameObject.Find("PedestalTrim");
+            Assert.IsNotNull(pedBase);
+            Assert.IsNotNull(pedTrim);
+
+            CulturalItemData bedogDemo = new CulturalItemData { id = "bedog", category = CulturalCategory.Senjata, title = "Bedog" };
+            arCtrl.ShowLiveCardModel(bedogDemo);
+            Assert.IsFalse(pedBase.activeSelf, "Live 3D card hover must hide turntable PedestalBase.");
+            Assert.IsFalse(pedTrim.activeSelf, "Live 3D card hover must hide turntable PedestalTrim.");
+            arCtrl.ShowItem(bedogDemo, true);
+            Assert.IsTrue(pedBase.activeSelf, "ARResult inspect must restore turntable PedestalBase.");
+            Assert.IsTrue(pedTrim.activeSelf, "ARResult inspect must restore turntable PedestalTrim.");
 
             TMP_Text[] allTexts = viewportGo.GetComponentsInChildren<TMP_Text>(true);
             foreach (TMP_Text txt in allTexts)

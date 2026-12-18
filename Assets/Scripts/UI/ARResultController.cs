@@ -25,6 +25,8 @@ namespace NyawangSunda.UI
         [Header("3D Preview Stage")]
         [SerializeField] private RawImage stageRawImage;
         [SerializeField] private Transform modelSpinRoot;
+        [SerializeField] private GameObject pedestalBase;
+        [SerializeField] private GameObject pedestalTrim;
         [SerializeField] private GameObject senjataPlaceholder;
         [SerializeField] private GameObject batikPlaceholder;
         [SerializeField] private GameObject rumahPlaceholder;
@@ -119,6 +121,12 @@ namespace NyawangSunda.UI
             infoScrollRect = infoScroll;
         }
 
+        public void ConfigurePedestal(GameObject baseGo, GameObject trimGo)
+        {
+            pedestalBase = baseGo;
+            pedestalTrim = trimGo;
+        }
+
         private void Awake()
         {
             if (backButton != null) backButton.onClick.AddListener(() => OnBackRequested?.Invoke());
@@ -176,6 +184,7 @@ namespace NyawangSunda.UI
         public void ShowItem(CulturalItemData item, bool studioPreviewMode)
         {
             if (item == null) return;
+            SetPedestalVisible(true);
 
             if (darkARBackdrop != null) darkARBackdrop.SetActive(!studioPreviewMode);
             if (creamStudioBackdrop != null) creamStudioBackdrop.SetActive(studioPreviewMode);
@@ -236,6 +245,51 @@ namespace NyawangSunda.UI
             {
                 _pendingPopIn = true;
             }
+        }
+
+        public void SetPedestalVisible(bool visible)
+        {
+            if (pedestalBase == null && modelSpinRoot != null)
+            {
+                Transform b = modelSpinRoot.Find("PedestalBase");
+                if (b != null) pedestalBase = b.gameObject;
+            }
+            if (pedestalTrim == null && modelSpinRoot != null)
+            {
+                Transform t = modelSpinRoot.Find("PedestalTrim");
+                if (t != null) pedestalTrim = t.gameObject;
+            }
+            if (pedestalBase != null) pedestalBase.SetActive(visible);
+            if (pedestalTrim != null) pedestalTrim.SetActive(visible);
+        }
+
+        public void ShowLiveCardModel(CulturalItemData item)
+        {
+            if (item == null) return;
+            SetPedestalVisible(false);
+            ShowCulturalModel(item);
+            if (modelSpinRoot != null) modelSpinRoot.localScale = Vector3.one;
+            _yawAngle = -14f;
+            _pitchAngle = 10f;
+            _isAutoRotating = true;
+            ApplyStageRotation();
+        }
+
+        public void StepLiveSpin(float deltaTime)
+        {
+            if (_isAutoRotating && modelSpinRoot != null)
+            {
+                _yawAngle += 22f * deltaTime;
+                ApplyStageRotation();
+            }
+        }
+
+        public void DragLiveModel(Vector2 delta)
+        {
+            _yawAngle -= delta.x * 0.50f;
+            _pitchAngle = Mathf.Clamp(_pitchAngle + delta.y * 0.25f, -25f, 38f);
+            _isAutoRotating = false;
+            ApplyStageRotation();
         }
 
         private void ShowCulturalModel(CulturalItemData item)

@@ -120,6 +120,7 @@ namespace NyawangSunda.UI
                 cameraScreen.SetCatalogItems(items, IsUnlocked);
                 cameraScreen.OnBackRequested += () => NavigateTo(AppScreen.Home);
                 cameraScreen.OnCardScanned += HandleCardScanned;
+                cameraScreen.OnCardUnlockedSilent += HandleCardUnlockedSilent;
             }
 
             if (arResultScreen != null)
@@ -264,6 +265,17 @@ namespace NyawangSunda.UI
                 caraPakaiModal.HideImmediate();
             }
             tutorialOverlay?.BeginTutorial();
+        }
+
+        private void HandleCardUnlockedSilent(CulturalItemData detectedItem)
+        {
+            if (detectedItem == null) return;
+            bool newlyUnlocked = progressService != null && progressService.UnlockItem(detectedItem.id);
+            if (newlyUnlocked)
+            {
+                _pendingNotificationCount++;
+            }
+            RefreshAllViews();
         }
 
         private void HandleCardScanned(CulturalItemData scannedItem)

@@ -8,9 +8,8 @@ namespace NyawangSunda.UI
     /// <summary>
     /// Fast, allocation-free two-stage CPU marker detector used when displaying frames via
     /// NativeDirectShowCamera (e.g. vivo Virtual Camera in Windows Editor) or WebCamTexture fallback.
-    /// Uses anti-aliased 2x2 cell box-sampling so fine Batik patterns stay smooth under scale/shift.
-    /// Stage 1 locates top card windows using 8x11 Full + 8x8 Interior Core (~0.6ms).
-    /// Stage 2 verifies top candidates using 16x22 Full + 20x20 Interior RGB + Chromaticity (R-B, G-B).
+    /// Uses anti-aliased 2x2 cell box-sampling and roll-angle refinement (+-7 deg) so tilted/close cards
+    /// match accurately without false triggers. Outputs screen-space card bounds for live 3D overlay tracking.
     /// </summary>
     public sealed class CardMarkerDetector
     {
@@ -48,6 +47,7 @@ namespace NyawangSunda.UI
 
         private struct CandidateBox
         {
+            public int ScaleIndex;
             public float Left;
             public float Right;
             public float Bottom;
@@ -57,7 +57,9 @@ namespace NyawangSunda.UI
         }
 
         private readonly List<CardTemplate> _templates = new List<CardTemplate>();
-        private readonly CandidateBox[] _topCandidates = new CandidateBox[6];
+        private readonly CandidateBox[] _scaleBestNormal = new CandidateBox[6];
+        private readonly CandidateBox[] _scaleBestFlipped = new CandidateBox[6];
+        private readonly CandidateBox[] _topCandidates = new CandidateBox[12];
         private readonly float[] _scratchCoarse = new float[CoarseLen];
         private readonly float[] _scratchCoarseFlip = new float[CoarseLen];
         private readonly float[] _scratchCoarseCore = new float[CoarseCoreLen];
@@ -71,6 +73,8 @@ namespace NyawangSunda.UI
         public float LastBestFullScore { get; private set; }
         public float LastBestCoreScore { get; private set; }
         public string LastBoxDebugInfo { get; private set; }
+        public Vector2 LastDetectedCenter { get; private set; }
+        public float LastDetectedHeight { get; private set; }
 
         public void BuildTemplates(IReadOnlyList<CulturalItemData> items)
         {
@@ -153,13 +157,14 @@ namespace NyawangSunda.UI
             float retH = Mathf.Max(80f, reticleBounds.size.y);
 
             const float aspect = 900f / 1260f;
-            float[] scaleFactors = { 0.80f, 1.00f, 1.18f, 1.32f, 1.48f };
-            float[] shiftsX = { -0.14f, 0f, 0.14f };
-            float[] shiftsY = { -0.32f, -0.22f, -0.11f, 0f, 0.12f };
+            float[] scaleFactors = { 0.82f, 1.00f, 1.18f, 1.32f, 1.50f, 1.70f };
+            float[] shiftsX = { -0.15f, 0f, 0.15f };
+            float[] shiftsY = { -0.32f, -0.22f, -0.11f, 0.02f, 0.15f };
 
-            for (int k = 0; k < _topCandidates.Length; k++)
+            for (int k = 0; k < _scaleBestNormal.Length; k++)
             {
-                _topCandidates[k] = new CandidateBox { CoarseScore = -1f };
+                _scaleBestNormal[k] = new CandidateBox { ScaleIndex = k, CoarseScore = -1f };
+                _scaleBestFlipped[k] = new CandidateBox { ScaleIndex = k, CoarseScore = -1f };
             }
 
             for (int s = 0; s < scaleFactors.Length; s++)
@@ -189,48 +194,82 @@ namespace NyawangSunda.UI
                         }
 
                         float sNormal = MaxCoarseScore(_scratchCoarse, _scratchCoarseCore);
-                        InsertTopCandidate(left, right, bottom, top, false, sNormal);
+                        if (sNormal > _scaleBestNormal[s].CoarseScore)
+                        {
+                            _scaleBestNormal[s] = new CandidateBox { ScaleIndex = s, Left = left, Right = right, Bottom = bottom, Top = top, FlippedX = false, CoarseScore = sNormal };
+                        }
 
                         float sFlip = MaxCoarseScore(_scratchCoarseFlip, _scratchCoarseCoreFlip);
-                        InsertTopCandidate(left, right, bottom, top, true, sFlip);
+                        if (sFlip > _scaleBestFlipped[s].CoarseScore)
+                        {
+                            _scaleBestFlipped[s] = new CandidateBox { ScaleIndex = s, Left = left, Right = right, Bottom = bottom, Top = top, FlippedX = true, CoarseScore = sFlip };
+                        }
                     }
                 }
             }
 
-            if (_topCandidates[0].CoarseScore < 0.34f)
+            int candCount = 0;
+            for (int s = 0; s < scaleFactors.Length; s++)
+            {
+                if (_scaleBestNormal[s].CoarseScore >= 0.34f) _topCandidates[candCount++] = _scaleBestNormal[s];
+                if (_scaleBestFlipped[s].CoarseScore >= 0.34f) _topCandidates[candCount++] = _scaleBestFlipped[s];
+            }
+            if (candCount == 0)
             {
                 return false;
             }
+
+            // Sort descending by CoarseScore so top 3 receive full sub-shift & roll refinement,
+            // while ALL remaining scales still get a Stage 2 evaluation instead of being evicted!
+            Array.Sort(_topCandidates, 0, candCount, Comparer<CandidateBox>.Create((a, b) => b.CoarseScore.CompareTo(a.CoarseScore)));
 
             float globalBest = -1f;
             float globalSecond = -1f;
             float globalBestFull = 0f;
             float globalBestCore = 0f;
             CulturalItemData globalBestItem = null;
+            Vector2 bestCenter = new Vector2(cx, cy);
+            float bestHeight = retH;
 
             float[] refineOffsets = { 0f, -8f, 8f };
-            for (int cIdx = 0; cIdx < _topCandidates.Length; cIdx++)
+            float[] rollAnglesDeg = { 0f, -9f, 9f };
+
+            for (int cIdx = 0; cIdx < candCount; cIdx++)
             {
                 CandidateBox cand = _topCandidates[cIdx];
-                if (cand.CoarseScore < 0.34f) break;
-
                 int jitterSteps = cIdx < 3 ? refineOffsets.Length : 1;
-                for (int jy = 0; jy < jitterSteps; jy++)
+                int angleSteps = cIdx < 3 ? rollAnglesDeg.Length : 1;
+
+                for (int aIdx = 0; aIdx < angleSteps; aIdx++)
                 {
-                    for (int jx = 0; jx < jitterSteps; jx++)
+                    float rad = rollAnglesDeg[aIdx] * Mathf.Deg2Rad;
+                    float cosA = Mathf.Cos(rad);
+                    float sinA = Mathf.Sin(rad);
+
+                    for (int jy = 0; jy < jitterSteps; jy++)
                     {
-                        float ox = refineOffsets[jx];
-                        float oy = refineOffsets[jy];
-                        float prevBest = globalBest;
-                        EvaluateFineBox(
-                            rgbaBuffer, texWidth, texHeight,
-                            axX, axY, axC, ayX, ayY, ayC,
-                            cand.Left + ox, cand.Right + ox, cand.Bottom + oy, cand.Top + oy,
-                            cand.FlippedX,
-                            ref globalBest, ref globalSecond, ref globalBestFull, ref globalBestCore, ref globalBestItem);
-                        if (globalBest > prevBest)
+                        for (int jx = 0; jx < jitterSteps; jx++)
                         {
-                            LastBoxDebugInfo = $"cIdx={cIdx} flip={cand.FlippedX} coarse={cand.CoarseScore:F3} box=({cand.Left + ox:F1}..{cand.Right + ox:F1}, {cand.Bottom + oy:F1}..{cand.Top + oy:F1})";
+                            float ox = refineOffsets[jx];
+                            float oy = refineOffsets[jy];
+                            float bLeft = cand.Left + ox;
+                            float bRight = cand.Right + ox;
+                            float bBottom = cand.Bottom + oy;
+                            float bTop = cand.Top + oy;
+
+                            float prevBest = globalBest;
+                            EvaluateFineBox(
+                                rgbaBuffer, texWidth, texHeight,
+                                axX, axY, axC, ayX, ayY, ayC,
+                                bLeft, bRight, bBottom, bTop,
+                                cosA, sinA, cand.FlippedX,
+                                ref globalBest, ref globalSecond, ref globalBestFull, ref globalBestCore, ref globalBestItem);
+                            if (globalBest > prevBest)
+                            {
+                                bestCenter = new Vector2((bLeft + bRight) * 0.5f, (bBottom + bTop) * 0.5f);
+                                bestHeight = bTop - bBottom;
+                                LastBoxDebugInfo = $"cIdx={cIdx} ang={rollAnglesDeg[aIdx]:F0} flip={cand.FlippedX} coarse={cand.CoarseScore:F3} box=({bLeft:F1}..{bRight:F1}, {bBottom:F1}..{bTop:F1})";
+                            }
                         }
                     }
                 }
@@ -244,9 +283,11 @@ namespace NyawangSunda.UI
             LastTopCandidateId = globalBestItem.id;
             LastBestFullScore = globalBestFull;
             LastBestCoreScore = globalBestCore;
+            LastDetectedCenter = bestCenter;
+            LastDetectedHeight = bestHeight;
 
-            bool standardMatch = globalBest >= 0.48f && globalBestFull >= 0.34f && globalBestCore >= 0.34f && margin >= 0.05f;
-            bool strongLayoutHighMargin = globalBest >= 0.44f && globalBestFull >= 0.55f && globalBestCore >= 0.34f && margin >= 0.10f;
+            bool standardMatch = globalBest >= 0.50f && globalBestFull >= 0.42f && globalBestCore >= 0.44f && margin >= 0.06f;
+            bool strongLayoutHighMargin = globalBest >= 0.42f && globalBestFull >= 0.55f && globalBestCore >= 0.36f && margin >= 0.11f;
             if (standardMatch || strongLayoutHighMargin)
             {
                 matchedItem = globalBestItem;
@@ -254,33 +295,6 @@ namespace NyawangSunda.UI
             }
 
             return false;
-        }
-
-        private void InsertTopCandidate(float left, float right, float bottom, float top, bool flippedX, float score)
-        {
-            if (score <= _topCandidates[_topCandidates.Length - 1].CoarseScore) return;
-            CandidateBox entry = new CandidateBox
-            {
-                Left = left,
-                Right = right,
-                Bottom = bottom,
-                Top = top,
-                FlippedX = flippedX,
-                CoarseScore = score
-            };
-
-            for (int i = 0; i < _topCandidates.Length; i++)
-            {
-                if (entry.CoarseScore > _topCandidates[i].CoarseScore)
-                {
-                    for (int j = _topCandidates.Length - 1; j > i; j--)
-                    {
-                        _topCandidates[j] = _topCandidates[j - 1];
-                    }
-                    _topCandidates[i] = entry;
-                    break;
-                }
-            }
         }
 
         private float MaxCoarseScore(float[] coarseVec, float[] coarseCoreVec)
@@ -300,13 +314,21 @@ namespace NyawangSunda.UI
         private void EvaluateFineBox(
             byte[] rgba, int texW, int texH,
             float axX, float axY, float axC, float ayX, float ayY, float ayC,
-            float left, float right, float bottom, float top, bool flippedX,
+            float left, float right, float bottom, float top,
+            float cosA, float sinA, bool flippedX,
             ref float globalBest, ref float globalSecond,
             ref float globalBestFull, ref float globalBestCore,
             ref CulturalItemData globalBestItem)
         {
             if (!SampleFineGridFast(rgba, texW, texH, axX, axY, axC, ayX, ayY, ayC,
-                    left, right, bottom, top, flippedX, _scratchFull, _scratchCore, _scratchChroma))
+                    left, right, bottom, top, cosA, sinA, flippedX, _scratchFull, _scratchCore, _scratchChroma))
+            {
+                return;
+            }
+
+            // Card structural guard: both left & right ivory frame flanks beside the circle
+            // must be noticeably brighter than the dark nameplate bar below; rejects shifted half-sidebar false locks.
+            if (!PassesCardFrameLuminanceGuard(_scratchFull))
             {
                 return;
             }
@@ -418,18 +440,25 @@ namespace NyawangSunda.UI
         private static bool SampleFineGridFast(
             byte[] rgba, int texW, int texH,
             float axX, float axY, float axC, float ayX, float ayY, float ayC,
-            float left, float right, float bottom, float top, bool flippedX,
+            float left, float right, float bottom, float top,
+            float cosA, float sinA, bool flippedX,
             float[] outFull, float[] outCore, float[] outChroma)
         {
+            float boxCx = (left + right) * 0.5f;
+            float boxCy = (bottom + top) * 0.5f;
             float cellW = (right - left) / FullW;
             float cellH = (top - bottom) / FullH;
+
             for (int gy = 0; gy < FullH; gy++)
             {
-                float ly = Mathf.Lerp(bottom, top, (gy + 0.5f) / FullH);
+                float rawY = Mathf.Lerp(bottom, top, (gy + 0.5f) / FullH) - boxCy;
                 for (int gx = 0; gx < FullW; gx++)
                 {
                     float nx = (gx + 0.5f) / FullW;
-                    float lx = Mathf.Lerp(left, right, flippedX ? (1f - nx) : nx);
+                    float rawX = Mathf.Lerp(left, right, flippedX ? (1f - nx) : nx) - boxCx;
+
+                    float lx = boxCx + rawX * cosA - rawY * sinA;
+                    float ly = boxCy + rawX * sinA + rawY * cosA;
                     SampleBox2x2Rgb(rgba, texW, texH, axX, axY, axC, ayX, ayY, ayC, lx, ly, cellW * 0.25f, cellH * 0.25f, out float r, out float g, out float b);
 
                     int dst = (gy * FullW + gx) * 3;
@@ -450,11 +479,14 @@ namespace NyawangSunda.UI
 
             for (int gy = 0; gy < CoreH; gy++)
             {
-                float ly = Mathf.Lerp(coreBottom, coreTop, (gy + 0.5f) / CoreH);
+                float rawY = Mathf.Lerp(coreBottom, coreTop, (gy + 0.5f) / CoreH) - boxCy;
                 for (int gx = 0; gx < CoreW; gx++)
                 {
                     float nx = (gx + 0.5f) / CoreW;
-                    float lx = Mathf.Lerp(coreLeft, coreRight, flippedX ? (1f - nx) : nx);
+                    float rawX = Mathf.Lerp(coreLeft, coreRight, flippedX ? (1f - nx) : nx) - boxCx;
+
+                    float lx = boxCx + rawX * cosA - rawY * sinA;
+                    float ly = boxCy + rawX * sinA + rawY * cosA;
                     SampleBox2x2Rgb(rgba, texW, texH, axX, axY, axC, ayX, ayY, ayC, lx, ly, cCellW * 0.25f, cCellH * 0.25f, out float r, out float g, out float b);
 
                     int dst = (gy * CoreW + gx) * 3;
@@ -470,6 +502,23 @@ namespace NyawangSunda.UI
 
             return NormalizeZeroMeanUnitNorm(outCore, CoreLen, 0.020f) &&
                    NormalizeZeroMeanUnitNorm(outChroma, ChromaLen, 0.004f);
+        }
+
+        private static bool PassesCardFrameLuminanceGuard(float[] zeroMeanFull)
+        {
+            // Sample zero-mean RGB intensities from FullW (16) x FullH (22) grid:
+            // Pure ivory band between bottom starburst tips & top of dark nameplate (gy=8, v ~ 0.38)
+            // so starburst triangles never false-reject Merak / Batiks while shifted dark sidebars are rejected.
+            float leftFlank = PixelLuma(zeroMeanFull, 3, 8) + PixelLuma(zeroMeanFull, 4, 8);
+            float rightFlank = PixelLuma(zeroMeanFull, 11, 8) + PixelLuma(zeroMeanFull, 12, 8);
+            float nameplate = PixelLuma(zeroMeanFull, 7, 4) + PixelLuma(zeroMeanFull, 8, 4);
+            return leftFlank > nameplate + 0.015f && rightFlank > nameplate + 0.015f;
+        }
+
+        private static float PixelLuma(float[] vec, int gx, int gy)
+        {
+            int idx = (gy * FullW + gx) * 3;
+            return vec[idx] * 0.299f + vec[idx + 1] * 0.587f + vec[idx + 2] * 0.114f;
         }
 
         private static void SampleBox2x2Rgb(
