@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using NyawangSunda.Data;
 using TMPro;
 using UnityEngine;
@@ -53,6 +54,7 @@ namespace NyawangSunda.UI
         private float _currentSheetHeight = CollapsedSheetHeight;
         private float _sheetHeightVelocity;
         private float _yawAngle;
+        private readonly Dictionary<string, GameObject> _dynamicModels = new Dictionary<string, GameObject>();
         private float _pitchAngle = 8f;
         private float _targetArrowZ;
         private float _arrowVelocity;
@@ -198,9 +200,7 @@ namespace NyawangSunda.UI
             if (ciriKhasBodyText != null) ciriKhasBodyText.text = item.ciriKhas;
             if (sejarahBodyText != null) sejarahBodyText.text = item.sejarah;
 
-            if (senjataPlaceholder != null) senjataPlaceholder.SetActive(item.category == CulturalCategory.Senjata);
-            if (batikPlaceholder != null) batikPlaceholder.SetActive(item.category == CulturalCategory.Batik);
-            if (rumahPlaceholder != null) rumahPlaceholder.SetActive(item.category == CulturalCategory.RumahAdat);
+            ShowCulturalModel(item);
 
             if (infoScrollRect != null)
             {
@@ -235,6 +235,48 @@ namespace NyawangSunda.UI
             else
             {
                 _pendingPopIn = true;
+            }
+        }
+
+        private void ShowCulturalModel(CulturalItemData item)
+        {
+            foreach (KeyValuePair<string, GameObject> kvp in _dynamicModels)
+            {
+                if (kvp.Value != null)
+                {
+                    kvp.Value.SetActive(false);
+                }
+            }
+
+            bool hasRealPrefab = item != null && item.modelPrefab != null && modelSpinRoot != null;
+            if (senjataPlaceholder != null) senjataPlaceholder.SetActive(!hasRealPrefab && item.category == CulturalCategory.Senjata);
+            if (batikPlaceholder != null) batikPlaceholder.SetActive(!hasRealPrefab && item.category == CulturalCategory.Batik);
+            if (rumahPlaceholder != null) rumahPlaceholder.SetActive(!hasRealPrefab && item.category == CulturalCategory.RumahAdat);
+
+            if (!hasRealPrefab)
+            {
+                return;
+            }
+
+            if (!_dynamicModels.TryGetValue(item.id, out GameObject modelInstance) || modelInstance == null)
+            {
+                modelInstance = ModelStageUtility.SpawnNormalizedModel(
+                    item.modelPrefab,
+                    modelSpinRoot,
+                    "Model_" + item.id,
+                    ModelStageUtility.GetDefaultStageExtent(item.category),
+                    -0.32f,
+                    ModelStageUtility.GetDefaultShowcaseEuler(item.category),
+                    item.detailTexture);
+                if (modelInstance != null)
+                {
+                    _dynamicModels[item.id] = modelInstance;
+                }
+            }
+
+            if (modelInstance != null)
+            {
+                modelInstance.SetActive(true);
             }
         }
 

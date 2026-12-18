@@ -23,5 +23,8 @@ namespace NyawangSunda.Data
         public string sejarah;
         public Sprite lockedSprite;
         public Sprite unlockedSprite;
+        public GameObject modelPrefab;
+        public Texture2D markerTexture;
+        public Texture2D detailTexture;
     }
 }

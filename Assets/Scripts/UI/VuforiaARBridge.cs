@@ -240,13 +240,33 @@ namespace NyawangSunda.UI
             for (int i = 0; i < _catalogItems.Count; i++)
             {
                 CulturalItemData item = _catalogItems[i];
-                if (item == null || item.unlockedSprite == null) continue;
+                if (item == null || (item.markerTexture == null && item.unlockedSprite == null)) continue;
 
                 try
                 {
-                    Texture2D readableTex = ExtractReadableTexture(item.unlockedSprite);
+                    Texture2D readableTex;
+                    if (item.markerTexture != null && item.markerTexture.isReadable)
+                    {
+                        readableTex = item.markerTexture;
+                    }
+                    else if (item.markerTexture != null)
+                    {
+                        readableTex = ExtractReadableTexture(item.markerTexture);
+                        if (readableTex != null)
+                        {
+                            _runtimeTargetTextures.Add(readableTex);
+                        }
+                    }
+                    else
+                    {
+                        readableTex = ExtractReadableTexture(item.unlockedSprite);
+                        if (readableTex != null)
+                        {
+                            _runtimeTargetTextures.Add(readableTex);
+                        }
+                    }
+
                     if (readableTex == null) continue;
-                    _runtimeTargetTextures.Add(readableTex);
 
                     ImageTargetBehaviour target = VuforiaBehaviour.Instance.ObserverFactory.CreateImageTarget(
                         readableTex,
@@ -259,6 +279,20 @@ namespace NyawangSunda.UI
                         {
                             target.transform.SetParent(targetsRoot, false);
                         }
+
+                        if (item.modelPrefab != null)
+                        {
+                            ModelStageUtility.SpawnNormalizedModel(
+                                item.modelPrefab,
+                                target.transform,
+                                "AR3D_" + item.id,
+                                0.085f,
+                                0.004f,
+                                ModelStageUtility.GetDefaultShowcaseEuler(item.category),
+                                item.detailTexture);
+                        }
+
+                        target.gameObject.AddComponent<DefaultObserverEventHandler>();
                         _observerToItem[target] = item;
                         target.OnTargetStatusChanged += HandleTargetStatusChanged;
                     }
@@ -305,8 +339,18 @@ namespace NyawangSunda.UI
         private static Texture2D ExtractReadableTexture(Sprite sprite)
         {
             if (sprite == null || sprite.texture == null) return null;
-            Texture2D src = sprite.texture;
-            Rect r = sprite.textureRect;
+            return ExtractReadableSubTexture(sprite.texture, sprite.textureRect);
+        }
+
+        private static Texture2D ExtractReadableTexture(Texture2D src)
+        {
+            if (src == null) return null;
+            return ExtractReadableSubTexture(src, new Rect(0f, 0f, src.width, src.height));
+        }
+
+        private static Texture2D ExtractReadableSubTexture(Texture2D src, Rect r)
+        {
+            if (src == null) return null;
             int w = Mathf.Min(1024, Mathf.RoundToInt(r.width));
             int h = Mathf.Min(1024, Mathf.RoundToInt(r.height));
             if (w <= 8 || h <= 8 || src.width <= 0 || src.height <= 0) return null;

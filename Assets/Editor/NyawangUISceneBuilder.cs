@@ -59,6 +59,7 @@ namespace NyawangSunda.Editor
             EnsureTmpResources();
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
             ForceReimportShapeSprites();
+            ForceReimportReplacementAssets();
             EnsureVuforiaConfiguration();
 
             _fontRegular = ResolveTmpFont();
@@ -264,7 +265,10 @@ namespace NyawangSunda.Editor
                     ciriKhas = seed.CiriKhas,
                     sejarah = seed.Sejarah,
                     lockedSprite = LoadSprite(seed.LockedSpriteRelativePath),
-                    unlockedSprite = LoadSprite(seed.UnlockedSpriteRelativePath)
+                    unlockedSprite = LoadSprite(seed.UnlockedSpriteRelativePath),
+                    modelPrefab = string.IsNullOrEmpty(seed.ModelAssetPath) ? null : AssetDatabase.LoadAssetAtPath<GameObject>(seed.ModelAssetPath),
+                    markerTexture = string.IsNullOrEmpty(seed.MarkerAssetPath) ? null : AssetDatabase.LoadAssetAtPath<Texture2D>(seed.MarkerAssetPath),
+                    detailTexture = string.IsNullOrEmpty(seed.DetailTextureAssetPath) ? null : AssetDatabase.LoadAssetAtPath<Texture2D>(seed.DetailTextureAssetPath)
                 });
             }
             return list;
@@ -1622,26 +1626,30 @@ namespace NyawangSunda.Editor
             Shader shader = Shader.Find("Standard") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Diffuse");
             Material matWood = CreateOrLoadMaterial("Mat_WoodDark.mat", shader, new Color32(0x5B, 0x24, 0x17, 0xFF), 0.1f, 0.35f);
             Material matGold = CreateOrLoadMaterial("Mat_GoldAccent.mat", shader, GoldAccent, 0.75f, 0.75f);
-            Material matSteel = CreateOrLoadMaterial("Mat_SteelBlade.mat", shader, new Color32(0x6D, 0x72, 0x78, 0xFF), 0.85f, 0.72f);
-            Material matBatik = CreateOrLoadMaterial("Mat_BatikIndigo.mat", shader, new Color32(0x1E, 0x4E, 0x79, 0xFF), 0.05f, 0.45f);
-            Material matCream = CreateOrLoadMaterial("Mat_CreamWall.mat", shader, WarmSurface, 0.0f, 0.2f);
-            Material matRoof = CreateOrLoadMaterial("Mat_RoofTerracotta.mat", shader, Terracotta, 0.1f, 0.35f);
 
             GameObject stageRoot = new GameObject("ARPreviewStageRoot");
             stageRoot.transform.position = new Vector3(0f, -5000f, 0f);
 
             GameObject lightGo = new GameObject("StageDirectionalLight");
             lightGo.transform.SetParent(stageRoot.transform, false);
-            lightGo.transform.rotation = Quaternion.Euler(35f, -35f, 0f);
+            lightGo.transform.rotation = Quaternion.Euler(30f, -35f, 0f);
             Light dirLight = lightGo.AddComponent<Light>();
             dirLight.type = LightType.Directional;
-            dirLight.intensity = 1.25f;
+            dirLight.intensity = 1.3f;
             dirLight.color = new Color(1f, 0.96f, 0.90f);
+
+            GameObject fillGo = new GameObject("StageFillLight");
+            fillGo.transform.SetParent(stageRoot.transform, false);
+            fillGo.transform.rotation = Quaternion.Euler(-20f, 145f, 0f);
+            Light fillLight = fillGo.AddComponent<Light>();
+            fillLight.type = LightType.Directional;
+            fillLight.intensity = 0.55f;
+            fillLight.color = new Color(0.95f, 0.90f, 0.85f);
 
             GameObject camGo = new GameObject("ARPreviewCamera");
             camGo.transform.SetParent(stageRoot.transform, false);
-            camGo.transform.localPosition = new Vector3(0f, 0.95f, -3.4f);
-            camGo.transform.localRotation = Quaternion.Euler(10f, 0f, 0f);
+            camGo.transform.localPosition = new Vector3(0f, 0.65f, -3.55f);
+            camGo.transform.localRotation = Quaternion.Euler(8f, 0f, 0f);
             Camera stageCam = camGo.AddComponent<Camera>();
             stageCam.clearFlags = CameraClearFlags.SolidColor;
             stageCam.backgroundColor = new Color(0f, 0f, 0f, 0f);
@@ -1656,28 +1664,45 @@ namespace NyawangSunda.Editor
             CreatePrimitivePart("PedestalBase", spinRoot, PrimitiveType.Cylinder, new Vector3(0f, -0.45f, 0f), new Vector3(1.1f, 0.08f, 1.1f), Vector3.zero, matWood);
             CreatePrimitivePart("PedestalTrim", spinRoot, PrimitiveType.Cylinder, new Vector3(0f, -0.36f, 0f), new Vector3(0.95f, 0.03f, 0.95f), Vector3.zero, matGold);
 
-            senjataModel = new GameObject("Placeholder_Senjata");
-            senjataModel.transform.SetParent(spinRoot, false);
-            CreatePrimitivePart("KujangHilt", senjataModel.transform, PrimitiveType.Cylinder, new Vector3(0f, -0.10f, 0f), new Vector3(0.11f, 0.22f, 0.11f), Vector3.zero, matWood);
-            CreatePrimitivePart("KujangCollar", senjataModel.transform, PrimitiveType.Cylinder, new Vector3(0f, 0.10f, 0f), new Vector3(0.16f, 0.04f, 0.16f), Vector3.zero, matGold);
-            CreatePrimitivePart("KujangLowerBlade", senjataModel.transform, PrimitiveType.Cube, new Vector3(-0.04f, 0.36f, 0f), new Vector3(0.18f, 0.48f, 0.04f), new Vector3(0f, 0f, 14f), matSteel);
-            CreatePrimitivePart("KujangUpperCurve", senjataModel.transform, PrimitiveType.Cube, new Vector3(0.06f, 0.72f, 0f), new Vector3(0.13f, 0.44f, 0.035f), new Vector3(0f, 0f, -22f), matSteel);
-            CreatePrimitivePart("KujangMataEye", senjataModel.transform, PrimitiveType.Sphere, new Vector3(-0.03f, 0.42f, 0f), new Vector3(0.07f, 0.07f, 0.07f), Vector3.zero, matGold);
+            GameObject kujangFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Replacement_FBX/Senjata/Kujang_Replacement_Dagger2.fbx");
+            GameObject batikFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Replacement_FBX/Batik/Batik_Replacement_Scroll.fbx");
+            Texture2D megaMendungTex = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Models/Replacement_FBX/Batik/Textures/Batik_Tex_MegaMendung.png");
+            GameObject rumahFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Replacement_FBX/RumahAdat/Rumah_Jolopong_Replacement_House1.fbx");
 
-            batikModel = new GameObject("Placeholder_Batik");
-            batikModel.transform.SetParent(spinRoot, false);
-            CreatePrimitivePart("BatikFrame", batikModel.transform, PrimitiveType.Cube, new Vector3(0f, 0.35f, 0f), new Vector3(0.92f, 1.15f, 0.06f), new Vector3(-8f, 0f, 0f), matWood);
-            CreatePrimitivePart("BatikGoldTrim", batikModel.transform, PrimitiveType.Cube, new Vector3(0f, 0.35f, -0.02f), new Vector3(0.84f, 1.06f, 0.05f), new Vector3(-8f, 0f, 0f), matGold);
-            CreatePrimitivePart("BatikCloth", batikModel.transform, PrimitiveType.Cube, new Vector3(0f, 0.35f, -0.04f), new Vector3(0.76f, 0.96f, 0.04f), new Vector3(-8f, 0f, 0f), matBatik);
-            CreatePrimitivePart("BatikEmblem", batikModel.transform, PrimitiveType.Cylinder, new Vector3(0f, 0.35f, -0.06f), new Vector3(0.32f, 0.02f, 0.32f), new Vector3(82f, 0f, 0f), matGold);
+            senjataModel = SpawnCategoryPlaceholder(spinRoot, "Placeholder_Senjata", kujangFbx, CulturalCategory.Senjata, ModelStageUtility.GetDefaultStageExtent(CulturalCategory.Senjata), null, matGold);
+            batikModel = SpawnCategoryPlaceholder(spinRoot, "Placeholder_Batik", batikFbx, CulturalCategory.Batik, ModelStageUtility.GetDefaultStageExtent(CulturalCategory.Batik), megaMendungTex, matWood);
+            rumahModel = SpawnCategoryPlaceholder(spinRoot, "Placeholder_RumahAdat", rumahFbx, CulturalCategory.RumahAdat, ModelStageUtility.GetDefaultStageExtent(CulturalCategory.RumahAdat), null, matWood);
+        }
 
-            rumahModel = new GameObject("Placeholder_RumahAdat");
-            rumahModel.transform.SetParent(spinRoot, false);
-            CreatePrimitivePart("HouseStilts", rumahModel.transform, PrimitiveType.Cube, new Vector3(0f, -0.22f, 0f), new Vector3(0.78f, 0.20f, 0.62f), Vector3.zero, matWood);
-            CreatePrimitivePart("HouseBody", rumahModel.transform, PrimitiveType.Cube, new Vector3(0f, 0.06f, 0f), new Vector3(0.82f, 0.38f, 0.64f), Vector3.zero, matCream);
-            CreatePrimitivePart("RoofLeft", rumahModel.transform, PrimitiveType.Cube, new Vector3(-0.26f, 0.42f, 0f), new Vector3(0.68f, 0.06f, 0.88f), new Vector3(0f, 0f, 32f), matRoof);
-            CreatePrimitivePart("RoofRight", rumahModel.transform, PrimitiveType.Cube, new Vector3(0.26f, 0.42f, 0f), new Vector3(0.68f, 0.06f, 0.88f), new Vector3(0f, 0f, -32f), matRoof);
-            CreatePrimitivePart("RoofRidge", rumahModel.transform, PrimitiveType.Cylinder, new Vector3(0f, 0.58f, 0f), new Vector3(0.08f, 0.46f, 0.08f), new Vector3(90f, 0f, 0f), matGold);
+        private static GameObject SpawnCategoryPlaceholder(
+            Transform parent,
+            string placeholderName,
+            GameObject fbxPrefab,
+            CulturalCategory category,
+            float targetExtent,
+            Texture2D optionalSwatch,
+            Material fallbackMat)
+        {
+            if (fbxPrefab != null)
+            {
+                GameObject spawned = ModelStageUtility.SpawnNormalizedModel(
+                    fbxPrefab,
+                    parent,
+                    placeholderName,
+                    targetExtent,
+                    -0.32f,
+                    ModelStageUtility.GetDefaultShowcaseEuler(category),
+                    optionalSwatch);
+                if (spawned != null)
+                {
+                    return spawned;
+                }
+            }
+
+            GameObject fallback = new GameObject(placeholderName);
+            fallback.transform.SetParent(parent, false);
+            CreatePrimitivePart("FallbackMesh", fallback.transform, PrimitiveType.Cube, new Vector3(0f, 0.25f, 0f), new Vector3(0.6f, 0.6f, 0.6f), Vector3.zero, fallbackMat);
+            return fallback;
         }
 
         private static void CreatePrimitivePart(string name, Transform parent, PrimitiveType type, Vector3 localPos, Vector3 localScale, Vector3 localEuler, Material mat)
@@ -1826,6 +1851,50 @@ namespace NyawangSunda.Editor
             }
 
             if (anyReimported)
+            {
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            }
+        }
+
+        private static void ForceReimportReplacementAssets()
+        {
+            bool changed = false;
+
+            if (Directory.Exists("Assets/Markers_Printable"))
+            {
+                string[] markers = Directory.GetFiles("Assets/Markers_Printable", "Marker_*.png", SearchOption.TopDirectoryOnly);
+                for (int i = 0; i < markers.Length; i++)
+                {
+                    string p = markers[i].Replace('\\', '/');
+                    if (AssetImporter.GetAtPath(p) is TextureImporter ti)
+                    {
+                        if (!ti.isReadable || ti.textureType != TextureImporterType.Default || ti.textureCompression != TextureImporterCompression.Uncompressed)
+                        {
+                            AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            if (Directory.Exists("Assets/Models/Replacement_FBX"))
+            {
+                string[] models = Directory.GetFiles("Assets/Models/Replacement_FBX", "*.fbx", SearchOption.AllDirectories);
+                for (int i = 0; i < models.Length; i++)
+                {
+                    string p = models[i].Replace('\\', '/');
+                    if (AssetImporter.GetAtPath(p) is ModelImporter mi)
+                    {
+                        if (!mi.isReadable || !mi.useFileScale || mi.importBlendShapes)
+                        {
+                            AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            if (changed)
             {
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
             }

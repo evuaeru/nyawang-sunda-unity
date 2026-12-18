@@ -540,7 +540,37 @@ namespace NyawangSunda.Tests.PlayMode
             Assert.IsFalse(tutorial.gameObject.activeSelf, "Advancing past Step 7 must close Tutorial overlay.");
             Assert.AreEqual(AppScreen.Home, uiManager.CurrentScreen);
 
-                // 4. Rapid navigation stress check
+                // 4. Per-item real .fbx switching verification in ARResult via Catalog card selection
+                Transform spinRootTr = FindDeep(GameObject.Find("ARPreviewStageRoot").transform, "ModelSpinRoot");
+                Assert.IsNotNull(spinRootTr);
+                Transform kujangModel = spinRootTr.Find("Model_kujang");
+                Assert.IsNotNull(kujangModel, "Step 2 clicking CatalogCard_0 must spawn real FBX Model_kujang.");
+                Assert.Greater(kujangModel.GetComponentsInChildren<MeshFilter>(true).Length, 0, "Model_kujang must carry FBX MeshFilter.");
+
+                var cardCases = new (int cardIndex, string expectedId)[]
+                {
+                    (1, "bedog"),
+                    (4, "megamendung"),
+                    (5, "merak"),
+                    (9, "jolopong"),
+                    (11, "tagog")
+                };
+
+                for (int idx = 0; idx < cardCases.Length; idx++)
+                {
+                    uiManager.NavigateTo(AppScreen.Catalog, false);
+                    yield return null;
+                    FindRequired<Button>(catalog.transform, "CatalogCard_" + cardCases[idx].cardIndex).onClick.Invoke();
+                    yield return null;
+
+                    string targetId = cardCases[idx].expectedId;
+                    Transform modelChild = spinRootTr.Find("Model_" + targetId);
+                    Assert.IsNotNull(modelChild, $"ARResult must spawn real FBX Model_{targetId} under ModelSpinRoot.");
+                    Assert.IsTrue(modelChild.gameObject.activeSelf, $"Model_{targetId} must be active when inspected.");
+                    Assert.Greater(modelChild.GetComponentsInChildren<MeshFilter>(true).Length, 0, $"Model_{targetId} must contain MeshFilter meshes.");
+                }
+
+                // 5. Rapid navigation stress check
                 uiManager.NavigateTo(AppScreen.Catalog, true);
                 uiManager.NavigateTo(AppScreen.Credit, true);
                 uiManager.NavigateTo(AppScreen.CameraAR, false);

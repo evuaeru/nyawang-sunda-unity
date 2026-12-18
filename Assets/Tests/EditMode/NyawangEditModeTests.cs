@@ -1,6 +1,7 @@
 using System.IO;
 using System.Reflection;
 using NUnit.Framework;
+using NyawangSunda.Data;
 using NyawangSunda.UI;
 using TMPro;
 using UnityEditor;
@@ -175,6 +176,51 @@ namespace NyawangSunda.Tests.EditMode
             {
                 Assert.IsFalse(!string.IsNullOrEmpty(txt.text) && txt.text.Contains("\u2014"),
                     $"TMP_Text '{txt.name}' contains forbidden AI em-dash.");
+            }
+        }
+
+        [Test]
+        public void ReplacementFbxModelsAndReadableMarkers_AreMountedAcrossAll12Items()
+        {
+            Scene mainScene = EditorSceneManager.OpenScene("Assets/Scenes/MainApp.unity", OpenSceneMode.Single);
+            Assert.IsTrue(mainScene.IsValid());
+
+            for (int i = 0; i < CulturalDatabase.Seeds.Length; i++)
+            {
+                CulturalDatabase.ItemSeed seed = CulturalDatabase.Seeds[i];
+                Assert.IsFalse(string.IsNullOrEmpty(seed.ModelAssetPath), $"Seed {seed.Id} must declare ModelAssetPath.");
+                Assert.IsFalse(string.IsNullOrEmpty(seed.MarkerAssetPath), $"Seed {seed.Id} must declare MarkerAssetPath.");
+
+                GameObject fbx = AssetDatabase.LoadAssetAtPath<GameObject>(seed.ModelAssetPath);
+                Assert.IsNotNull(fbx, $"Missing FBX asset at {seed.ModelAssetPath}");
+                MeshFilter[] filters = fbx.GetComponentsInChildren<MeshFilter>(true);
+                int totalVerts = 0;
+                for (int f = 0; f < filters.Length; f++)
+                {
+                    if (filters[f].sharedMesh != null) totalVerts += filters[f].sharedMesh.vertexCount;
+                }
+                Assert.Greater(totalVerts, 40, $"Imported FBX '{seed.ModelAssetPath}' must contain real mesh geometry.");
+
+                Texture2D marker = AssetDatabase.LoadAssetAtPath<Texture2D>(seed.MarkerAssetPath);
+                Assert.IsNotNull(marker, $"Missing marker PNG at {seed.MarkerAssetPath}");
+                Assert.IsTrue(marker.isReadable, $"Marker texture '{seed.MarkerAssetPath}' must have Read/Write enabled for Vuforia.");
+                Assert.GreaterOrEqual(marker.width, 512, $"Marker texture '{seed.MarkerAssetPath}' must be high resolution.");
+            }
+
+            GameObject spinRootGo = GameObject.Find("ModelSpinRoot");
+            Assert.IsNotNull(spinRootGo, "ARPreviewStageRoot/ModelSpinRoot must exist in MainApp scene.");
+            string[] stageNames = { "Placeholder_Senjata", "Placeholder_Batik", "Placeholder_RumahAdat" };
+            for (int s = 0; s < stageNames.Length; s++)
+            {
+                Transform holder = spinRootGo.transform.Find(stageNames[s]);
+                Assert.IsNotNull(holder, $"{stageNames[s]} must exist inside ModelSpinRoot.");
+                MeshFilter[] holderMeshes = holder.GetComponentsInChildren<MeshFilter>(true);
+                int holderVerts = 0;
+                for (int m = 0; m < holderMeshes.Length; m++)
+                {
+                    if (holderMeshes[m].sharedMesh != null) holderVerts += holderMeshes[m].sharedMesh.vertexCount;
+                }
+                Assert.Greater(holderVerts, 40, $"{stageNames[s]} must mount imported FBX geometry instead of empty/primitive block.");
             }
         }
 
