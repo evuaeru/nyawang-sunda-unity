@@ -67,7 +67,7 @@ namespace NyawangSunda.Editor
             EditorGUILayout.BeginHorizontal();
             if (GUILayout.Button("1. Buka License Manager (Browser)", GUILayout.Height(28f)))
             {
-                Application.OpenURL("https://developer.vuforia.com/vui/develop/licenses");
+                Application.OpenURL("https://developer.vuforia.com/develop/licenses");
             }
             if (GUILayout.Button("2. Simpan License Key", GUILayout.Height(28f)))
             {
