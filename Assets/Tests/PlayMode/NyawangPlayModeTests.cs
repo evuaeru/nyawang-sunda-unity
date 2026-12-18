@@ -312,9 +312,15 @@ namespace NyawangSunda.Tests.PlayMode
                         Assert.IsTrue(mid.r + mid.g + mid.b > 0.01f || corner.r + corner.g + corner.b > 0.01f || activeWct.didUpdateThisFrame,
                             $"WebCamPreview should never remain active over a frozen solid-black buffer (mid={mid}, corner={corner}).");
                     }
+                    else if (camRawImg.texture is Texture2D nativeTex)
+                    {
+                        Assert.Greater(nativeTex.width, 16, "Native DirectShow camera texture must have valid resolution.");
+                        Assert.Greater(nativeTex.height, 16, "Native DirectShow camera texture must have valid resolution.");
+                    }
                 }
 
                 Assert.IsFalse(string.IsNullOrEmpty(hintTxt.text), "Camera status hint must be populated.");
+                Assert.IsFalse(hintTxt.text.Contains("\u2014"), "Camera status hint must not contain AI em-dashes.");
 
                 // Explicit test: Vuforia Engine initializes cleanly in SIMULATOR mode without manual LicenseKey popups or error handlers
                 arBridge.SetEditorPlayMode(Vuforia.PlayModeType.SIMULATOR);
@@ -332,13 +338,23 @@ namespace NyawangSunda.Tests.PlayMode
                 arBridge.SetEditorPlayMode(prevPlayMode);
                 yield return null;
 
-                // Open SimDrawer via Utility button and click an item card -> must unlock and navigate to ARResult cleanly
+                // Utility button must strictly Flip/Switch camera and NOT open SimDrawer
+                Transform simDrawer = camTr.Find("SimDrawer");
+                bool prevMirror = camCtrl.IsMirroredHorizontally;
+                int prevCursor = camCtrl.ActiveCameraCursor;
                 Button utilityBtn = FindRequired<Button>(camTr, "Btn_Camera_Utility");
                 utilityBtn.onClick.Invoke();
+                yield return new WaitForSecondsRealtime(0.25f);
+                Assert.IsFalse(simDrawer.gameObject.activeSelf, "Btn_Camera_Utility must switch/flip camera rather than opening SimDrawer.");
+                Assert.IsTrue(camCtrl.IsMirroredHorizontally != prevMirror || camCtrl.ActiveCameraCursor != prevCursor,
+                    "Btn_Camera_Utility must flip camera orientation or switch active camera.");
+
+                // Open SimDrawer via top-right Demo button and click an item card -> must unlock and navigate to ARResult cleanly
+                Button demoDrawerBtn = FindRequired<Button>(camTr, "Btn_DemoSimDrawer");
+                demoDrawerBtn.onClick.Invoke();
                 yield return new WaitForSecondsRealtime(0.35f);
 
-                Transform simDrawer = camTr.Find("SimDrawer");
-                Assert.IsTrue(simDrawer.gameObject.activeSelf, "SimDrawer must open on utility button click.");
+                Assert.IsTrue(simDrawer.gameObject.activeSelf, "SimDrawer must open on Demo pill button click.");
 
                 Transform simListContent = FindDeep(simDrawer, "Content");
                 Assert.IsNotNull(simListContent);

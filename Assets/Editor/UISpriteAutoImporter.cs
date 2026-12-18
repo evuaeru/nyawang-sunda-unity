@@ -28,17 +28,19 @@ namespace NyawangSunda.Editor
                 importer.mipmapEnabled = false;
                 importer.alphaIsTransparency = true;
                 importer.sRGBTexture = true;
-                importer.textureCompression = TextureImporterCompression.CompressedHQ;
+                importer.filterMode = FilterMode.Bilinear;
+                importer.anisoLevel = 4;
+                importer.maxTextureSize = 4096;
+                importer.npotScale = TextureImporterNPOTScale.None;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
 
                 if (normalizedPath.StartsWith(ShapesPrefix))
                 {
                     importer.spritePixelsPerUnit = 300f;
-                    importer.textureCompression = TextureImporterCompression.Uncompressed;
                     ApplyShapeBorder(normalizedPath, importer);
                 }
                 else if (normalizedPath.StartsWith(LoadingPrefix))
                 {
-                    importer.textureCompression = TextureImporterCompression.Uncompressed;
                     TextureImporterSettings settings = new TextureImporterSettings();
                     importer.ReadTextureSettings(settings);
                     settings.spriteMeshType = SpriteMeshType.FullRect;
@@ -71,6 +73,8 @@ namespace NyawangSunda.Editor
                 settings.spriteBorder = new Vector4(108f, 108f, 108f, 4f);
             else if (normalizedPath.EndsWith("Shape_SoftShadow15.png"))
                 settings.spriteBorder = new Vector4(68f, 68f, 68f, 68f);
+            else if (normalizedPath.EndsWith("Shape_AmbientGlow.png"))
+                settings.spriteBorder = new Vector4(84f, 84f, 84f, 84f);
 
             importer.SetTextureSettings(settings);
         }

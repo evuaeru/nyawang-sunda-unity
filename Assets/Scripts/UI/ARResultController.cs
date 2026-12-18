@@ -51,9 +51,11 @@ namespace NyawangSunda.UI
         private float _dragStartHeight;
         private float _targetSheetHeight = CollapsedSheetHeight;
         private float _currentSheetHeight = CollapsedSheetHeight;
+        private float _sheetHeightVelocity;
         private float _yawAngle;
         private float _pitchAngle = 8f;
         private float _targetArrowZ;
+        private float _arrowVelocity;
         private float _suppressClickUntilTime;
         private bool _pendingPopIn;
         private Coroutine _popInCo;
@@ -297,9 +299,11 @@ namespace NyawangSunda.UI
             if (instant && bottomSheetRect != null)
             {
                 _currentSheetHeight = _targetSheetHeight;
+                _sheetHeightVelocity = 0f;
                 ApplySheetHeight(_currentSheetHeight);
                 if (arrowIconRect != null)
                 {
+                    _arrowVelocity = 0f;
                     arrowIconRect.localEulerAngles = new Vector3(0f, 0f, _targetArrowZ);
                 }
             }
@@ -369,12 +373,20 @@ namespace NyawangSunda.UI
                 ApplyStageRotation();
             }
 
-            if (!_isDraggingSheet && bottomSheetRect != null && Mathf.Abs(_currentSheetHeight - _targetSheetHeight) > 0.35f)
+            if (!_isDraggingSheet && bottomSheetRect != null &&
+                (Mathf.Abs(_currentSheetHeight - _targetSheetHeight) > 0.25f || Mathf.Abs(_sheetHeightVelocity) > 0.5f))
             {
-                _currentSheetHeight = Mathf.Lerp(_currentSheetHeight, _targetSheetHeight, Time.unscaledDeltaTime * 14f);
-                if (Mathf.Abs(_currentSheetHeight - _targetSheetHeight) <= 0.5f)
+                _currentSheetHeight = Mathf.SmoothDamp(
+                    _currentSheetHeight,
+                    _targetSheetHeight,
+                    ref _sheetHeightVelocity,
+                    0.095f,
+                    Mathf.Infinity,
+                    Time.unscaledDeltaTime);
+                if (Mathf.Abs(_currentSheetHeight - _targetSheetHeight) <= 0.35f && Mathf.Abs(_sheetHeightVelocity) <= 2f)
                 {
                     _currentSheetHeight = _targetSheetHeight;
+                    _sheetHeightVelocity = 0f;
                 }
                 ApplySheetHeight(_currentSheetHeight);
             }
@@ -382,8 +394,17 @@ namespace NyawangSunda.UI
             if (arrowIconRect != null)
             {
                 float curZ = arrowIconRect.localEulerAngles.z;
-                float nextZ = Mathf.LerpAngle(curZ, _targetArrowZ, Time.unscaledDeltaTime * 14f);
-                arrowIconRect.localEulerAngles = new Vector3(0f, 0f, nextZ);
+                if (Mathf.Abs(Mathf.DeltaAngle(curZ, _targetArrowZ)) > 0.2f || Mathf.Abs(_arrowVelocity) > 0.5f)
+                {
+                    float nextZ = Mathf.SmoothDampAngle(
+                        curZ,
+                        _targetArrowZ,
+                        ref _arrowVelocity,
+                        0.09f,
+                        Mathf.Infinity,
+                        Time.unscaledDeltaTime);
+                    arrowIconRect.localEulerAngles = new Vector3(0f, 0f, nextZ);
+                }
             }
         }
 

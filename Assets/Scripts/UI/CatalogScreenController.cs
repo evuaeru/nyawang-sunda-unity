@@ -222,11 +222,11 @@ namespace NyawangSunda.UI
         {
             float startY = scrollRect.verticalNormalizedPosition;
             float elapsed = 0f;
-            float dur = 0.24f;
+            float dur = 0.32f;
             while (elapsed < dur)
             {
                 elapsed += Time.unscaledDeltaTime;
-                float n = NyawangUIAnimator.EaseOutCubic(Mathf.Clamp01(elapsed / dur));
+                float n = NyawangUIAnimator.EmphasizedDecelerate(Mathf.Clamp01(elapsed / dur));
                 scrollRect.verticalNormalizedPosition = Mathf.Lerp(startY, targetY, n);
                 yield return null;
             }
@@ -237,13 +237,13 @@ namespace NyawangSunda.UI
         private IEnumerator PlayCardsEntrance()
         {
             if (cardSlots == null) yield break;
-            int count = Mathf.Min(cardSlots.Length, 6);
+            int count = Mathf.Min(cardSlots.Length, 8);
             for (int i = 0; i < count; i++)
             {
                 if (cardSlots[i] == null || !cardSlots[i].gameObject.activeInHierarchy) continue;
                 RectTransform rt = cardSlots[i].GetComponent<RectTransform>();
                 CanvasGroup cg = NyawangUIAnimator.EnsureCanvasGroup(cardSlots[i].gameObject);
-                StartCoroutine(NyawangUIAnimator.AnimateScaleFade(rt, cg, 0.93f, 1f, 0.35f, 1f, 0.24f, i * 0.03f, true));
+                StartCoroutine(NyawangUIAnimator.AnimateScaleFade(rt, cg, 0.92f, 1f, 0f, 1f, 0.32f, i * 0.028f, true));
             }
             yield break;
         }

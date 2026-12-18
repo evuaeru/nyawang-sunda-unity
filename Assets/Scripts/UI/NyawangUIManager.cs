@@ -367,6 +367,12 @@ namespace NyawangSunda.UI
         {
             if (ctrl == null) return;
             ctrl.gameObject.SetActive(active);
+            RectTransform rt = ctrl.GetComponent<RectTransform>();
+            if (rt != null)
+            {
+                rt.anchoredPosition = Vector2.zero;
+                rt.localScale = Vector3.one;
+            }
             CanvasGroup cg = NyawangUIAnimator.EnsureCanvasGroup(ctrl.gameObject);
             if (cg != null)
             {
@@ -376,8 +382,20 @@ namespace NyawangSunda.UI
             }
         }
 
+        private static int GetPeerTabOrder(AppScreen screen)
+        {
+            return screen switch
+            {
+                AppScreen.Home => 0,
+                AppScreen.Catalog => 1,
+                AppScreen.Credit => 2,
+                _ => -1
+            };
+        }
+
         private IEnumerator TransitionScreensRoutine(GameObject outgoing, GameObject incoming, AppScreen targetScreen)
         {
+            AppScreen prevScreen = GetScreenFromGameObject(outgoing);
             SetScreenIfNeither(splashScreen, outgoing, incoming);
             SetScreenIfNeither(homeScreen, outgoing, incoming);
             SetScreenIfNeither(catalogScreen, outgoing, incoming);
@@ -385,6 +403,8 @@ namespace NyawangSunda.UI
             SetScreenIfNeither(arResultScreen, outgoing, incoming);
             SetScreenIfNeither(creditScreen, outgoing, incoming);
 
+            RectTransform outRt = outgoing != null ? outgoing.GetComponent<RectTransform>() : null;
+            RectTransform inRt = incoming != null ? incoming.GetComponent<RectTransform>() : null;
             CanvasGroup outCg = NyawangUIAnimator.EnsureCanvasGroup(outgoing);
             CanvasGroup inCg = NyawangUIAnimator.EnsureCanvasGroup(incoming);
             outCg.blocksRaycasts = false;
@@ -395,22 +415,104 @@ namespace NyawangSunda.UI
             inCg.blocksRaycasts = true;
             inCg.interactable = true;
 
+            // Material 3 Shared-Axis transition geometry:
+            // Peer tabs slide smoothly left/right with depth settle; modal screens slide subtly vertically.
+            int fromOrder = GetPeerTabOrder(prevScreen);
+            int toOrder = GetPeerTabOrder(targetScreen);
+            bool isPeerTabs = fromOrder >= 0 && toOrder >= 0 && fromOrder != toOrder;
+            bool isModalEnter = targetScreen == AppScreen.CameraAR || targetScreen == AppScreen.ARResult;
+
+            Vector2 inStartPos;
+            Vector2 outEndPos;
+            float inStartScale;
+            float outEndScale;
+            if (isPeerTabs)
+            {
+                float dir = toOrder > fromOrder ? 1f : -1f;
+                inStartPos = new Vector2(44f * dir, 0f);
+                outEndPos = new Vector2(-34f * dir, 0f);
+                inStartScale = 0.975f;
+                outEndScale = 0.985f;
+            }
+            else if (isModalEnter)
+            {
+                inStartPos = new Vector2(0f, -52f);
+                outEndPos = new Vector2(0f, 18f);
+                inStartScale = 0.97f;
+                outEndScale = 0.98f;
+            }
+            else
+            {
+                inStartPos = new Vector2(0f, 22f);
+                outEndPos = new Vector2(0f, -26f);
+                inStartScale = 0.975f;
+                outEndScale = 0.975f;
+            }
+
+            if (outRt != null)
+            {
+                outRt.anchoredPosition = Vector2.zero;
+                outRt.localScale = Vector3.one;
+            }
+            if (inRt != null)
+            {
+                inRt.anchoredPosition = inStartPos;
+                inRt.localScale = Vector3.one * inStartScale;
+            }
+
             float elapsed = 0f;
-            float dur = 0.18f;
+            const float dur = 0.28f;
             while (elapsed < dur)
             {
                 elapsed += Time.unscaledDeltaTime;
-                float n = NyawangUIAnimator.EaseOutCubic(Mathf.Clamp01(elapsed / dur));
-                if (outCg != null) outCg.alpha = Mathf.Lerp(1f, 0f, n);
-                if (inCg != null) inCg.alpha = Mathf.Lerp(0f, 1f, n);
+                float raw = Mathf.Clamp01(elapsed / dur);
+                float motion = NyawangUIAnimator.EmphasizedDecelerate(raw);
+                float outAlpha = 1f - NyawangUIAnimator.EaseOutCubic(Mathf.Clamp01(raw * 1.45f));
+                float inAlpha = NyawangUIAnimator.EaseOutCubic(Mathf.Clamp01((raw - 0.06f) * 1.25f));
+
+                if (outCg != null) outCg.alpha = outAlpha;
+                if (inCg != null) inCg.alpha = inAlpha;
+
+                if (outRt != null)
+                {
+                    outRt.anchoredPosition = Vector2.LerpUnclamped(Vector2.zero, outEndPos, motion);
+                    outRt.localScale = Vector3.one * Mathf.LerpUnclamped(1f, outEndScale, motion);
+                }
+                if (inRt != null)
+                {
+                    inRt.anchoredPosition = Vector2.LerpUnclamped(inStartPos, Vector2.zero, motion);
+                    inRt.localScale = Vector3.one * Mathf.LerpUnclamped(inStartScale, 1f, motion);
+                }
                 yield return null;
             }
 
+            if (outRt != null)
+            {
+                outRt.anchoredPosition = Vector2.zero;
+                outRt.localScale = Vector3.one;
+            }
+            if (inRt != null)
+            {
+                inRt.anchoredPosition = Vector2.zero;
+                inRt.localScale = Vector3.one;
+            }
             if (outCg != null) outCg.alpha = 0f;
             outgoing.SetActive(false);
             if (inCg != null) inCg.alpha = 1f;
             SetAllScreensImmediate(targetScreen);
             _transitionCo = null;
+        }
+
+        private AppScreen GetScreenFromGameObject(GameObject go)
+        {
+            if (go == null) return _currentScreen;
+            if (splashScreen != null && splashScreen.gameObject == go) return AppScreen.Splash;
+            if (homeScreen != null && homeScreen.gameObject == go) return AppScreen.Home;
+            if (catalogScreen != null && catalogScreen.gameObject == go) return AppScreen.Catalog;
+            if (cameraScreen != null && cameraScreen.gameObject == go) return AppScreen.CameraAR;
+            if (arResultScreen != null && arResultScreen.gameObject == go) return AppScreen.ARResult;
+            if (creditScreen != null && creditScreen.gameObject == go) return AppScreen.Credit;
+            return _currentScreen;
         }
 
         private static void SetScreenIfNeither(MonoBehaviour ctrl, GameObject a, GameObject b)

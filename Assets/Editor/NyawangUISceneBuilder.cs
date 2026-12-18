@@ -34,6 +34,7 @@ namespace NyawangSunda.Editor
         private const string ShapeTopSheet30 = "00_Shared/Shapes/Shape_TopRoundedSheet30.png";
         private const string ShapeBottomBanner35 = "00_Shared/Shapes/Shape_BottomRoundedBanner35.png";
         private const string ShapeSoftShadow15 = "00_Shared/Shapes/Shape_SoftShadow15.png";
+        private const string ShapeAmbientGlow = "00_Shared/Shapes/Shape_AmbientGlow.png";
 
         private static readonly Color CreamBg = new Color32(0xF7, 0xF0, 0xE7, 0xFF);
         private static readonly Color WarmSurface = new Color32(0xF5, 0xEB, 0xE1, 0xFF);
@@ -882,10 +883,19 @@ namespace NyawangSunda.Editor
             SetBottomCenterRect(shutterRtOut, 0f, 39f, 65f, 65f);
             btnShutter.gameObject.AddComponent<NyawangButtonFeedback>().Configure(1.05f, 0.90f);
 
-            // Utility Button (bottom right, 36x36)
+            // Utility Button (bottom right, 36x36, center pivot so 180-deg spin & bounce stay in place)
             Button btnUtility = CreateSpriteButton("Btn_Camera_Utility", root.transform, LoadSprite("05_CameraAR/Btn_Camera_Utility.png"), true);
-            SetBottomRightRect(btnUtility.GetComponent<RectTransform>(), 26f, 53f, 36f, 36f);
+            RectTransform utilRt = btnUtility.GetComponent<RectTransform>();
+            utilRt.anchorMin = new Vector2(1f, 0f);
+            utilRt.anchorMax = new Vector2(1f, 0f);
+            utilRt.pivot = new Vector2(0.5f, 0.5f);
+            utilRt.anchoredPosition = new Vector2(-(26f + 18f), 53f + 18f);
+            utilRt.sizeDelta = new Vector2(36f, 36f);
             btnUtility.gameObject.AddComponent<NyawangButtonFeedback>().Configure(1.08f, 0.92f);
+
+            // Top-right subtle Demo Card Selector pill (keeps bottom-right strictly for Flip Camera)
+            Button btnDemoDrawer = CreateShapeButton("Btn_DemoSimDrawer", root.transform, ShapeCapsule, "Pilih Kartu", 10.5f, Color.white, new Color32(0x1D, 0x16, 0x13, 0xC8));
+            SetTopRightRect(btnDemoDrawer.GetComponent<RectTransform>(), 16f, 46f, 88f, 31f);
 
             // Simulasi Pilih Kartu Drawer
             GameObject simDrawer = CreateShapePanel("SimDrawer", root.transform, ShapeRounded15, new Color32(0x1D, 0x16, 0x13, 0xF2));
@@ -939,6 +949,7 @@ namespace NyawangSunda.Editor
                 simTemplateBtn);
             ctrl.ConfigureEffects(scanLineRt, flashImg);
             ctrl.ConfigureARIntegration(rootBgImg, arBridge);
+            ctrl.ConfigureCameraSwitch(btnDemoDrawer);
 
             return ctrl;
         }
@@ -1326,15 +1337,19 @@ namespace NyawangSunda.Editor
             Button spotlightBtn = CreateButtonContainer("SpotlightTapArea", root.transform, Color.clear);
             spotlightBtn.gameObject.SetActive(false);
 
-            // White Tooltip Card (332x76) w/ warm #FFFFD5 glow behind it
+            // White Tooltip Card (332x76) w/ wide luminous Figma ambient glow behind it
             GameObject boxGo = new GameObject("Tutorial_Tooltip_Box", typeof(RectTransform));
             boxGo.transform.SetParent(root.transform, false);
             RectTransform boxRt = boxGo.GetComponent<RectTransform>();
             SetTopCenterRect(boxRt, 0f, 667f, 332f, 76f);
 
-            GameObject glowGo = CreateShapePanel("TooltipGlow", boxGo.transform, ShapeSoftShadow15, new Color32(0xFF, 0xFF, 0xD5, 0xAA));
-            StretchFull(glowGo.GetComponent<RectTransform>(), -10f, -10f, -8f, -10f);
-            glowGo.GetComponent<Image>().raycastTarget = false;
+            GameObject glowOuterGo = CreateShapePanel("TooltipGlow", boxGo.transform, ShapeAmbientGlow, new Color32(0xFF, 0xFC, 0xF0, 0xEE));
+            StretchFull(glowOuterGo.GetComponent<RectTransform>(), -26f, -26f, -26f, -26f);
+            glowOuterGo.GetComponent<Image>().raycastTarget = false;
+
+            GameObject glowInnerGo = CreateShapePanel("TooltipGlowCore", boxGo.transform, ShapeAmbientGlow, new Color32(0xFF, 0xFF, 0xFF, 0xFF));
+            StretchFull(glowInnerGo.GetComponent<RectTransform>(), -11f, -11f, -11f, -11f);
+            glowInnerGo.GetComponent<Image>().raycastTarget = false;
 
             GameObject bgGo = CreateShapePanel("TooltipBG", boxGo.transform, ShapeRounded10, Color.white);
             StretchFull(bgGo.GetComponent<RectTransform>());
@@ -1688,45 +1703,37 @@ namespace NyawangSunda.Editor
 
         private static void ForceReimportShapeSprites()
         {
-            string shapesFolder = "Assets/UI/Sprites/00_Shared/Shapes";
             bool anyReimported = false;
 
-            if (Directory.Exists(shapesFolder))
+            if (Directory.Exists(SpriteRoot))
             {
-                string[] files = Directory.GetFiles(shapesFolder, "*.png", SearchOption.TopDirectoryOnly);
-                for (int i = 0; i < files.Length; i++)
+                string[] allSprites = Directory.GetFiles(SpriteRoot, "*.png", SearchOption.AllDirectories);
+                for (int i = 0; i < allSprites.Length; i++)
                 {
-                    string assetPath = files[i].Replace('\\', '/');
+                    string assetPath = allSprites[i].Replace('\\', '/');
                     if (AssetImporter.GetAtPath(assetPath) is TextureImporter importer)
                     {
-                        if (assetPath.Contains("/Shape_") &&
-                            (Mathf.Abs(importer.spritePixelsPerUnit - 300f) > 0.1f || importer.spriteBorder == Vector4.zero))
-                        {
-                            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-                            anyReimported = true;
-                        }
-                        else if (assetPath.Contains("/Grad_") && importer.textureType != TextureImporterType.Sprite)
-                        {
-                            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-                            anyReimported = true;
-                        }
-                    }
-                }
-            }
+                        bool needsUpdate =
+                            importer.textureType != TextureImporterType.Sprite ||
+                            importer.textureCompression != TextureImporterCompression.Uncompressed ||
+                            importer.maxTextureSize < 2048 ||
+                            importer.anisoLevel < 4 ||
+                            importer.mipmapEnabled;
 
-            string loadingFolder = "Assets/UI/Sprites/00_Shared/Loading";
-            if (Directory.Exists(loadingFolder))
-            {
-                string[] files = Directory.GetFiles(loadingFolder, "*.png", SearchOption.TopDirectoryOnly);
-                for (int i = 0; i < files.Length; i++)
-                {
-                    string assetPath = files[i].Replace('\\', '/');
-                    if (AssetImporter.GetAtPath(assetPath) is TextureImporter importer)
-                    {
-                        TextureImporterSettings settings = new TextureImporterSettings();
-                        importer.ReadTextureSettings(settings);
-                        if (settings.spriteMeshType != SpriteMeshType.FullRect ||
-                            importer.textureCompression != TextureImporterCompression.Uncompressed)
+                        if (!needsUpdate && assetPath.Contains("/Shape_"))
+                        {
+                            needsUpdate = Mathf.Abs(importer.spritePixelsPerUnit - 300f) > 0.1f ||
+                                (!assetPath.Contains("Shape_Circle") && importer.spriteBorder == Vector4.zero);
+                        }
+
+                        if (!needsUpdate && assetPath.Contains("/Loading/"))
+                        {
+                            TextureImporterSettings settings = new TextureImporterSettings();
+                            importer.ReadTextureSettings(settings);
+                            needsUpdate = settings.spriteMeshType != SpriteMeshType.FullRect;
+                        }
+
+                        if (needsUpdate)
                         {
                             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
                             anyReimported = true;

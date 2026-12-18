@@ -23,6 +23,7 @@ namespace NyawangSunda.UI
         private bool _isHovered;
         private bool _isPressed;
         private float _currentScale = 1f;
+        private float _scaleVelocity;
 
         public void Configure(
             float hover = 1.02f,
@@ -49,6 +50,7 @@ namespace NyawangSunda.UI
             _isHovered = false;
             _isPressed = false;
             _currentScale = 1f;
+            _scaleVelocity = 0f;
             if (_rt != null) _rt.localScale = _baseScale;
             ApplyVisualState();
         }
@@ -57,14 +59,22 @@ namespace NyawangSunda.UI
         {
             if (_rt == null) return;
             float goal = _isPressed ? pressScale : (_isHovered ? hoverScale : 1f);
-            if (Mathf.Abs(_currentScale - goal) > 0.0005f)
+            if (Mathf.Abs(_currentScale - goal) > 0.0004f || Mathf.Abs(_scaleVelocity) > 0.001f)
             {
-                _currentScale = Mathf.Lerp(_currentScale, goal, Time.unscaledDeltaTime * lerpSpeed);
+                float smoothTime = _isPressed ? 0.055f : 0.085f;
+                _currentScale = Mathf.SmoothDamp(
+                    _currentScale,
+                    goal,
+                    ref _scaleVelocity,
+                    smoothTime,
+                    Mathf.Infinity,
+                    Time.unscaledDeltaTime);
                 _rt.localScale = _baseScale * _currentScale;
             }
             else if (Mathf.Abs(_currentScale - goal) > 0f)
             {
                 _currentScale = goal;
+                _scaleVelocity = 0f;
                 _rt.localScale = _baseScale * _currentScale;
             }
         }

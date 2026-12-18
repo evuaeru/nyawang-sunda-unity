@@ -25,7 +25,8 @@ namespace NyawangSunda.UI
         [SerializeField] private TMP_Text hintStatusText;
         [SerializeField] private VuforiaARBridge vuforiaBridge;
 
-        [Header("Editor/No-Webcam Simulator Drawer")]
+        [Header("Camera Switch & Demo Card Selector")]
+        [SerializeField] private Button simDrawerToggleButton;
         [SerializeField] private GameObject simDrawerRoot;
         [SerializeField] private Button simDrawerCloseButton;
         [SerializeField] private Transform simListContainer;
@@ -33,23 +34,34 @@ namespace NyawangSunda.UI
 
         private readonly List<CulturalItemData> _items = new List<CulturalItemData>();
         private readonly List<Button> _spawnedDrawerButtons = new List<Button>();
+        private readonly List<int> _orderedNativeIndices = new List<int>();
+        private readonly List<string> _orderedWebcamNames = new List<string>();
         private Func<string, bool> _isUnlockedLookup;
+        private NativeDirectShowCamera _nativeCamera;
         private WebCamTexture _webCam;
         private bool _usingWebcam;
+        private bool _usingNativeDirectShow;
         private bool _usingVuforia;
         private bool _vuforiaFailedFlag;
         private bool _receivedValidFrame;
         private string _verifiedWebcamDevice;
+        private int _activeCameraCursor;
+        private bool _isMirroredHorizontally;
+        private bool _lastStandbyState;
         private bool _isScanning;
         private int _nextCycleIndex;
         private Coroutine _cameraInitCo;
         private Coroutine _scanCo;
         private Coroutine _drawerCo;
+        private Coroutine _flipSpinCo;
         private RectTransform _containerRt;
 
         public bool IsUsingWebcam => _usingWebcam;
+        public bool IsUsingNativeDirectShow => _usingNativeDirectShow;
         public bool IsUsingVuforia => _usingVuforia;
         public bool IsProbingCamera => _cameraInitCo != null;
+        public bool IsMirroredHorizontally => _isMirroredHorizontally;
+        public int ActiveCameraCursor => _activeCameraCursor;
 
         public event Action OnBackRequested;
         public event Action<CulturalItemData> OnCardScanned;
@@ -86,6 +98,11 @@ namespace NyawangSunda.UI
             shutterFlashImage = flashImage;
         }
 
+        public void ConfigureCameraSwitch(Button demoDrawerBtn)
+        {
+            simDrawerToggleButton = demoDrawerBtn;
+        }
+
         public void ConfigureARIntegration(Image rootBgImage, VuforiaARBridge bridge)
         {
             screenBackgroundImage = rootBgImage;
@@ -99,7 +116,8 @@ namespace NyawangSunda.UI
 
             if (backButton != null) backButton.onClick.AddListener(() => OnBackRequested?.Invoke());
             if (shutterButton != null) shutterButton.onClick.AddListener(HandleShutterClicked);
-            if (utilityButton != null) utilityButton.onClick.AddListener(ToggleSimDrawer);
+            if (utilityButton != null) utilityButton.onClick.AddListener(HandleFlipCameraClicked);
+            if (simDrawerToggleButton != null) simDrawerToggleButton.onClick.AddListener(ToggleSimDrawer);
             if (simDrawerCloseButton != null) simDrawerCloseButton.onClick.AddListener(() => SetDrawerOpen(false));
 
             if (vuforiaBridge != null)
@@ -118,17 +136,37 @@ namespace NyawangSunda.UI
                 vuforiaBridge.OnARFailed -= HandleVuforiaFailed;
                 vuforiaBridge.OnTargetRecognized -= HandleVuforiaTargetRecognized;
             }
+
+            StopWebcam();
+            if (_nativeCamera != null)
+            {
+                _nativeCamera.Dispose();
+                _nativeCamera = null;
+            }
+        }
+
+        private void OnApplicationQuit()
+        {
+            StopWebcam();
+            if (_nativeCamera != null)
+            {
+                _nativeCamera.Dispose();
+                _nativeCamera = null;
+            }
         }
 
         private void OnEnable()
         {
             _isScanning = false;
             _usingWebcam = false;
+            _usingNativeDirectShow = false;
             _usingVuforia = false;
             _vuforiaFailedFlag = false;
             _receivedValidFrame = false;
             _verifiedWebcamDevice = null;
+            _lastStandbyState = false;
             SetDrawerOpen(false, true);
+            if (utilityButton != null) utilityButton.transform.localRotation = Quaternion.identity;
 
             if (shutterFlashImage != null)
             {
@@ -148,9 +186,11 @@ namespace NyawangSunda.UI
             if (_cameraInitCo != null) StopCoroutine(_cameraInitCo);
             if (_scanCo != null) StopCoroutine(_scanCo);
             if (_drawerCo != null) StopCoroutine(_drawerCo);
+            if (_flipSpinCo != null) StopCoroutine(_flipSpinCo);
             _cameraInitCo = null;
             _scanCo = null;
             _drawerCo = null;
+            _flipSpinCo = null;
             _isScanning = false;
             StopWebcam();
             if (vuforiaBridge != null) vuforiaBridge.DeactivateAR();
@@ -172,7 +212,29 @@ namespace NyawangSunda.UI
                 scanLineTransform.anchoredPosition = new Vector2(0f, sweep * halfH);
             }
 
-            if (_usingWebcam && _receivedValidFrame && _webCam != null)
+            if (_usingNativeDirectShow && _nativeCamera != null && _nativeCamera.IsOpen)
+            {
+                if (_nativeCamera.UpdateTexture())
+                {
+                    if (!_receivedValidFrame)
+                    {
+                        _receivedValidFrame = true;
+                        RevealNativeCameraPreview();
+                    }
+
+                    bool standby = _nativeCamera.IsLikelyStandby;
+                    if (standby != _lastStandbyState)
+                    {
+                        _lastStandbyState = standby;
+                        RefreshActiveCameraStatusHint();
+                    }
+                }
+                if (_receivedValidFrame)
+                {
+                    UpdateCameraPreviewTransform();
+                }
+            }
+            else if (_usingWebcam && _receivedValidFrame && _webCam != null)
             {
                 UpdateCameraPreviewTransform();
             }
@@ -208,7 +270,7 @@ namespace NyawangSunda.UI
 
                 if (!Permission.HasUserAuthorizedPermission(Permission.Camera))
                 {
-                    ShowFallbackBackdrop("Izin kamera diperlukan — pakai simulasi kartu di kanan bawah");
+                    ShowFallbackBackdrop("Izin kamera diperlukan. Pakai Pilih Kartu di kanan atas");
                     _cameraInitCo = null;
                     yield break;
                 }
@@ -247,12 +309,21 @@ namespace NyawangSunda.UI
             yield return StartCoroutine(ProbeAndStartWebcamRoutine());
             _cameraInitCo = null;
 #else
+            if (NativeDirectShowCamera.IsSupportedPlatform)
+            {
+                yield return StartCoroutine(ProbeAndStartNativeDirectShowRoutine());
+                if (_usingNativeDirectShow)
+                {
+                    _cameraInitCo = null;
+                    yield break;
+                }
+            }
+
             yield return StartCoroutine(ProbeAndStartWebcamRoutine());
 
-            if (_usingWebcam && !string.IsNullOrEmpty(_verifiedWebcamDevice) && Application.isEditor && vuforiaBridge != null)
+            if (_usingWebcam && !string.IsNullOrEmpty(_verifiedWebcamDevice) && !IsVirtualDeviceName(_verifiedWebcamDevice) && Application.isEditor && vuforiaBridge != null)
             {
-                // Live webcam verified! Hand the verified device to Vuforia WEBCAM mode so Vuforia renders AR + camera feed;
-                // if Vuforia fails or stalls, restore direct WebCamTexture immediately.
+                // Physical non-virtual webcam verified cleanly; hand over to Vuforia WEBCAM mode when available.
                 string dev = _verifiedWebcamDevice;
                 StopWebcam();
                 _vuforiaFailedFlag = false;
@@ -314,9 +385,65 @@ namespace NyawangSunda.UI
             }
         }
 
+        private IEnumerator ProbeAndStartNativeDirectShowRoutine()
+        {
+            if (cameraRawImage == null) yield break;
+
+            if (_nativeCamera == null) _nativeCamera = new NativeDirectShowCamera();
+            string[] names = _nativeCamera.RefreshDeviceNames();
+            _orderedNativeIndices.Clear();
+            if (names == null || names.Length == 0) yield break;
+
+            OrderNativeCameraIndices(names, _orderedNativeIndices);
+            if (_orderedNativeIndices.Count == 0) yield break;
+
+            for (int cursor = 0; cursor < _orderedNativeIndices.Count; cursor++)
+            {
+                int devIdx = _orderedNativeIndices[cursor];
+                string devName = names[devIdx];
+                StopWebcam();
+
+                if (!_nativeCamera.OpenDevice(devIdx, 1280, 720))
+                {
+                    continue;
+                }
+
+                float elapsed = 0f;
+                const float maxWait = 1.6f;
+                while (elapsed < maxWait)
+                {
+                    if (!gameObject.activeInHierarchy || _nativeCamera == null || !_nativeCamera.IsOpen)
+                    {
+                        StopWebcam();
+                        yield break;
+                    }
+
+                    if (_nativeCamera.FrameCount >= 1 && _nativeCamera.UpdateTexture())
+                    {
+                        _activeCameraCursor = cursor;
+                        _usingNativeDirectShow = true;
+                        _usingWebcam = true;
+                        _receivedValidFrame = true;
+                        _verifiedWebcamDevice = devName;
+                        _lastStandbyState = _nativeCamera.IsLikelyStandby;
+                        _isMirroredHorizontally = IsFrontDeviceName(devName);
+                        RevealNativeCameraPreview();
+                        UpdateCameraPreviewTransform();
+                        yield break;
+                    }
+
+                    elapsed += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+
+                _nativeCamera.Close();
+            }
+        }
+
         private IEnumerator ProbeAndStartWebcamRoutine()
         {
             _usingWebcam = false;
+            _usingNativeDirectShow = false;
             _receivedValidFrame = false;
 
             if (cameraRawImage == null)
@@ -332,17 +459,18 @@ namespace NyawangSunda.UI
             }
             catch
             {
-                ShowFallbackBackdrop("Kamera tidak terdeteksi — ketuk ikon kartu untuk simulasi");
+                ShowFallbackBackdrop("Kamera tidak terdeteksi. Ketuk Pilih Kartu di kanan atas");
                 yield break;
             }
 
             if (devices == null || devices.Length == 0)
             {
-                ShowFallbackBackdrop("Kamera tidak tersedia — ketuk ikon kartu untuk simulasi");
+                ShowFallbackBackdrop("Kamera tidak tersedia. Ketuk Pilih Kartu di kanan atas");
                 yield break;
             }
 
-            List<string> orderedDevices = OrderCameraDevices(devices);
+            _orderedWebcamNames.Clear();
+            _orderedWebcamNames.AddRange(OrderCameraDevices(devices));
             Vector2Int[] physicalCandidates =
             {
                 Vector2Int.zero,           // Native / default camera negotiation
@@ -354,9 +482,9 @@ namespace NyawangSunda.UI
                 Vector2Int.zero
             };
 
-            for (int d = 0; d < orderedDevices.Count; d++)
+            for (int d = 0; d < _orderedWebcamNames.Count; d++)
             {
-                string devName = orderedDevices[d];
+                string devName = _orderedWebcamNames[d];
                 bool isVirtual = IsVirtualDeviceName(devName);
                 Vector2Int[] candidates = isVirtual ? virtualCandidates : physicalCandidates;
                 float timeout = isVirtual ? 0.45f : 1.4f;
@@ -396,9 +524,11 @@ namespace NyawangSunda.UI
                             updateFrames++;
                             if (updateFrames >= 2 && (HasNonBlackPixels(_webCam) || updateFrames >= 6))
                             {
+                                _activeCameraCursor = d;
                                 _verifiedWebcamDevice = devName;
                                 _usingWebcam = true;
                                 _receivedValidFrame = true;
+                                _isMirroredHorizontally = IsFrontDeviceName(devName);
                                 RevealWebcamPreview();
                                 UpdateCameraPreviewTransform();
                                 yield break;
@@ -413,7 +543,7 @@ namespace NyawangSunda.UI
 
             // No device delivered valid frames (e.g., virtual camera disconnected / no physical webcam)
             StopWebcam();
-            ShowFallbackBackdrop("Kamera belum aktif — ketuk shutter atau ikon kartu di kanan bawah");
+            ShowFallbackBackdrop("Kamera belum aktif. Ketuk shutter atau Pilih Kartu di kanan atas");
         }
 
         private IEnumerator StartSingleWebcamDeviceRoutine(string devName, float timeout)
@@ -421,7 +551,7 @@ namespace NyawangSunda.UI
             StopWebcam();
             if (string.IsNullOrEmpty(devName))
             {
-                ShowFallbackBackdrop("Kamera belum aktif — ketuk shutter atau ikon kartu di kanan bawah");
+                ShowFallbackBackdrop("Kamera belum aktif. Ketuk shutter atau Pilih Kartu di kanan atas");
                 yield break;
             }
 
@@ -433,7 +563,7 @@ namespace NyawangSunda.UI
             catch
             {
                 StopWebcam();
-                ShowFallbackBackdrop("Kamera belum aktif — ketuk shutter atau ikon kartu di kanan bawah");
+                ShowFallbackBackdrop("Kamera belum aktif. Ketuk shutter atau Pilih Kartu di kanan atas");
                 yield break;
             }
 
@@ -465,7 +595,7 @@ namespace NyawangSunda.UI
             }
 
             StopWebcam();
-            ShowFallbackBackdrop("Kamera belum aktif — ketuk shutter atau ikon kartu di kanan bawah");
+            ShowFallbackBackdrop("Kamera belum aktif. Ketuk shutter atau Pilih Kartu di kanan atas");
         }
 
         private static bool IsVirtualDeviceName(string name)
@@ -539,6 +669,78 @@ namespace NyawangSunda.UI
             return result;
         }
 
+        private static bool IsFrontDeviceName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.IndexOf("Front", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("Depan", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("FaceTime", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("Selfie", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static void OrderNativeCameraIndices(string[] names, List<int> ordered)
+        {
+            ordered.Clear();
+            List<int> physicalRear = new List<int>();
+            List<int> virtualCams = new List<int>();
+            List<int> physicalFront = new List<int>();
+
+            for (int i = 0; i < names.Length; i++)
+            {
+                string n = names[i] ?? string.Empty;
+                if (IsVirtualDeviceName(n))
+                {
+                    virtualCams.Add(i);
+                }
+                else if (IsFrontDeviceName(n))
+                {
+                    physicalFront.Add(i);
+                }
+                else
+                {
+                    physicalRear.Add(i);
+                }
+            }
+
+            ordered.AddRange(physicalRear);
+            ordered.AddRange(virtualCams);
+            ordered.AddRange(physicalFront);
+        }
+
+        private void RevealNativeCameraPreview()
+        {
+            if (cameraRawImage == null || _nativeCamera == null || _nativeCamera.OutputTexture == null) return;
+            if (screenBackgroundImage != null) screenBackgroundImage.color = Color.black;
+            cameraRawImage.texture = _nativeCamera.OutputTexture;
+            cameraRawImage.color = Color.white;
+            cameraRawImage.gameObject.SetActive(true);
+            if (fallbackBackdrop != null) fallbackBackdrop.SetActive(false);
+            RefreshActiveCameraStatusHint();
+        }
+
+        private void RefreshActiveCameraStatusHint()
+        {
+            if (hintStatusText == null) return;
+            if (_usingNativeDirectShow && _nativeCamera != null)
+            {
+                if (_nativeCamera.IsLikelyStandby)
+                {
+                    hintStatusText.text = "Kamera virtual siap. Aktifkan di HP / Pilih Kartu";
+                }
+                else
+                {
+                    hintStatusText.text = _isMirroredHorizontally
+                        ? "Kamera cermin aktif. Arahkan kartu ke bingkai"
+                        : "Arahkan kotak bidik ke kartu fisik budaya";
+                }
+                return;
+            }
+
+            hintStatusText.text = _isMirroredHorizontally
+                ? "Kamera depan aktif. Arahkan kartu ke bingkai"
+                : "Arahkan kotak bidik ke kartu fisik budaya";
+        }
+
         private void RevealWebcamPreview()
         {
             if (cameraRawImage == null || _webCam == null) return;
@@ -547,23 +749,33 @@ namespace NyawangSunda.UI
             cameraRawImage.color = Color.white;
             cameraRawImage.gameObject.SetActive(true);
             if (fallbackBackdrop != null) fallbackBackdrop.SetActive(false);
-            if (hintStatusText != null) hintStatusText.text = "Arahkan kotak bidik ke kartu fisik budaya";
+            RefreshActiveCameraStatusHint();
         }
 
         private void UpdateCameraPreviewTransform()
         {
-            if (cameraRawImage == null || _webCam == null || _webCam.width <= 16 || _webCam.height <= 16) return;
+            if (cameraRawImage == null) return;
+            if (_usingNativeDirectShow && _nativeCamera != null && _nativeCamera.OutputTexture != null)
+            {
+                ApplyPreviewGeometry(_nativeCamera.Width, _nativeCamera.Height, 0, false, _isMirroredHorizontally);
+                return;
+            }
+            if (_webCam == null || _webCam.width <= 16 || _webCam.height <= 16) return;
+            ApplyPreviewGeometry(_webCam.width, _webCam.height, _webCam.videoRotationAngle, _webCam.videoVerticallyMirrored, _isMirroredHorizontally);
+        }
 
+        private void ApplyPreviewGeometry(int texW, int texH, int rot, bool flipY, bool mirrorX)
+        {
+            if (texW <= 16 || texH <= 16) return;
             if (_containerRt == null) _containerRt = GetComponent<RectTransform>();
             float parentW = _containerRt != null && _containerRt.rect.width > 10f ? _containerRt.rect.width : 412f;
             float parentH = _containerRt != null && _containerRt.rect.height > 10f ? _containerRt.rect.height : 917f;
 
-            int rot = _webCam.videoRotationAngle;
             bool rotated = rot == 90 || rot == 270;
             float needW = rotated ? parentH : parentW;
             float needH = rotated ? parentW : parentH;
 
-            float texAspect = (float)_webCam.width / Mathf.Max(1, _webCam.height);
+            float texAspect = (float)texW / Mathf.Max(1, texH);
             float finalW;
             float finalH;
             if (needW / needH > texAspect)
@@ -585,9 +797,11 @@ namespace NyawangSunda.UI
             rt.sizeDelta = new Vector2(finalW, finalH);
             rt.localEulerAngles = new Vector3(0f, 0f, -rot);
 
-            cameraRawImage.uvRect = _webCam.videoVerticallyMirrored
-                ? new Rect(0f, 1f, 1f, -1f)
-                : new Rect(0f, 0f, 1f, 1f);
+            float u = mirrorX ? 1f : 0f;
+            float uw = mirrorX ? -1f : 1f;
+            float v = flipY ? 1f : 0f;
+            float vh = flipY ? -1f : 1f;
+            cameraRawImage.uvRect = new Rect(u, v, uw, vh);
         }
 
         private void ShowFallbackBackdrop(string statusMessage)
@@ -604,6 +818,10 @@ namespace NyawangSunda.UI
 
         private void StopWebcam()
         {
+            if (_nativeCamera != null)
+            {
+                _nativeCamera.Close();
+            }
             if (_webCam != null)
             {
                 if (_webCam.isPlaying) _webCam.Stop();
@@ -615,8 +833,85 @@ namespace NyawangSunda.UI
                 cameraRawImage.texture = null;
                 cameraRawImage.gameObject.SetActive(false);
             }
+            _usingNativeDirectShow = false;
             _usingWebcam = false;
             _receivedValidFrame = false;
+        }
+
+        public void HandleFlipCameraClicked()
+        {
+            if (_isScanning) return;
+            if (utilityButton != null && gameObject.activeInHierarchy)
+            {
+                if (_flipSpinCo != null) StopCoroutine(_flipSpinCo);
+                _flipSpinCo = StartCoroutine(SpinFlipIconRoutine());
+            }
+            SwitchCamera();
+        }
+
+        public void SwitchCamera()
+        {
+            if (_usingNativeDirectShow && _nativeCamera != null && _orderedNativeIndices.Count >= 2)
+            {
+                _activeCameraCursor = (_activeCameraCursor + 1) % _orderedNativeIndices.Count;
+                int nextIdx = _orderedNativeIndices[_activeCameraCursor];
+                if (_nativeCamera.OpenDevice(nextIdx, 1280, 720))
+                {
+                    _receivedValidFrame = false;
+                    _verifiedWebcamDevice = _nativeCamera.CurrentDeviceName;
+                    _isMirroredHorizontally = IsFrontDeviceName(_verifiedWebcamDevice);
+                    UpdateCameraPreviewTransform();
+                    RefreshActiveCameraStatusHint();
+                }
+                return;
+            }
+
+            if (!_usingNativeDirectShow && _orderedWebcamNames.Count >= 2)
+            {
+                _activeCameraCursor = (_activeCameraCursor + 1) % _orderedWebcamNames.Count;
+                string nextDev = _orderedWebcamNames[_activeCameraCursor];
+                if (_cameraInitCo != null) StopCoroutine(_cameraInitCo);
+                _isMirroredHorizontally = IsFrontDeviceName(nextDev);
+                _cameraInitCo = StartCoroutine(StartSingleWebcamDeviceRoutine(nextDev, 1.4f));
+                return;
+            }
+
+            // Single camera (e.g. vivo Virtual Camera) or fallback mode: flip selfie mirror orientation cleanly
+            _isMirroredHorizontally = !_isMirroredHorizontally;
+            if (_usingWebcam && _receivedValidFrame)
+            {
+                UpdateCameraPreviewTransform();
+                RefreshActiveCameraStatusHint();
+            }
+            else if (hintStatusText != null)
+            {
+                hintStatusText.text = _isMirroredHorizontally
+                    ? "Mode Kamera Depan (Cermin). Ketuk shutter atau Pilih Kartu"
+                    : "Mode Kamera Belakang. Ketuk shutter atau Pilih Kartu";
+            }
+        }
+
+        private IEnumerator SpinFlipIconRoutine()
+        {
+            if (utilityButton == null) yield break;
+            RectTransform rt = utilityButton.GetComponent<RectTransform>();
+            float startZ = rt.localEulerAngles.z;
+            float endZ = startZ + 180f;
+            float elapsed = 0f;
+            const float dur = 0.34f;
+            while (elapsed < dur)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float t = Mathf.Clamp01(elapsed / dur);
+                float eased = 1f - Mathf.Pow(1f - t, 3f);
+                rt.localEulerAngles = new Vector3(0f, 0f, Mathf.LerpUnclamped(startZ, endZ, eased));
+                float scale = 1f + Mathf.Sin(t * Mathf.PI) * 0.14f;
+                rt.localScale = new Vector3(scale, scale, 1f);
+                yield return null;
+            }
+            rt.localEulerAngles = new Vector3(0f, 0f, endZ % 360f);
+            rt.localScale = Vector3.one;
+            _flipSpinCo = null;
         }
 
         private void HandleShutterClicked()

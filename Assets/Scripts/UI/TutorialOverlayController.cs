@@ -59,6 +59,8 @@ namespace NyawangSunda.UI
         private int _currentStep;
         private Coroutine _stepAnimCo;
         private RectTransform _overlayRt;
+        private Image _tooltipGlowOuter;
+        private Image _tooltipGlowInner;
 
         public int CurrentStep => _currentStep;
         public int TotalSteps => _steps != null ? _steps.Length : 0;
@@ -266,8 +268,33 @@ namespace NyawangSunda.UI
         {
             if (nextArrowRect != null && nextArrowRect.gameObject.activeInHierarchy)
             {
-                float nudge = Mathf.Sin(Time.unscaledTime * 5f) * 2.5f;
+                float nudge = Mathf.Sin(Time.unscaledTime * 5.2f) * 2.8f;
                 nextArrowRect.anchoredPosition = new Vector2(-16f + nudge, 12f);
+            }
+
+            if (tooltipBoxRect != null)
+            {
+                if (_tooltipGlowOuter == null)
+                {
+                    Transform gOut = tooltipBoxRect.Find("TooltipGlow");
+                    if (gOut != null) _tooltipGlowOuter = gOut.GetComponent<Image>();
+                    Transform gIn = tooltipBoxRect.Find("TooltipGlowCore");
+                    if (gIn != null) _tooltipGlowInner = gIn.GetComponent<Image>();
+                }
+
+                float pulse = 0.90f + 0.10f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.4f));
+                if (_tooltipGlowOuter != null)
+                {
+                    Color c = _tooltipGlowOuter.color;
+                    c.a = 0.93f * pulse;
+                    _tooltipGlowOuter.color = c;
+                }
+                if (_tooltipGlowInner != null)
+                {
+                    Color c = _tooltipGlowInner.color;
+                    c.a = pulse;
+                    _tooltipGlowInner.color = c;
+                }
             }
         }
 
@@ -305,8 +332,8 @@ namespace NyawangSunda.UI
                     Vector2 startPos = step.useSlideUpMotion
                         ? new Vector2(step.tooltipCenterX, -(step.tooltipTopY + 41f))
                         : new Vector2(step.tooltipCenterX, -(step.tooltipTopY + 14f));
-                    _stepAnimCo = StartCoroutine(NyawangUIAnimator.AnimateFadeSlide(
-                        tooltipBoxRect, cg, 0f, 1f, startPos, targetPos, 0.34f, 0f, true));
+                    _stepAnimCo = StartCoroutine(NyawangUIAnimator.AnimateCardSpringIn(
+                        tooltipBoxRect, cg, startPos, targetPos, 0.36f, 0f, 0.95f));
                 }
                 else
                 {

@@ -85,7 +85,11 @@ namespace NyawangSunda.UI
         private IEnumerator ShowRoutine()
         {
             if (backdropGroup != null) backdropGroup.alpha = 0f;
-            if (cardRect != null) cardRect.anchoredPosition = new Vector2(0f, -640f);
+            if (cardRect != null)
+            {
+                cardRect.anchoredPosition = new Vector2(0f, -660f);
+                cardRect.localScale = Vector3.one * 0.96f;
+            }
 
             if (stepCards != null)
             {
@@ -98,18 +102,27 @@ namespace NyawangSunda.UI
             }
 
             float elapsed = 0f;
-            float dur = 0.28f;
+            const float dur = 0.34f;
             while (elapsed < dur)
             {
                 elapsed += Time.unscaledDeltaTime;
                 float n = Mathf.Clamp01(elapsed / dur);
-                float ease = NyawangUIAnimator.EaseOutCubic(n);
-                if (backdropGroup != null) backdropGroup.alpha = ease;
-                if (cardRect != null) cardRect.anchoredPosition = new Vector2(0f, Mathf.Lerp(-640f, 0f, ease));
+                float posEase = NyawangUIAnimator.EmphasizedDecelerate(n);
+                float bgEase = NyawangUIAnimator.EaseOutCubic(Mathf.Clamp01(n * 1.4f));
+                if (backdropGroup != null) backdropGroup.alpha = bgEase;
+                if (cardRect != null)
+                {
+                    cardRect.anchoredPosition = new Vector2(0f, Mathf.LerpUnclamped(-660f, 0f, posEase));
+                    cardRect.localScale = Vector3.one * Mathf.LerpUnclamped(0.96f, 1f, posEase);
+                }
                 yield return null;
             }
             if (backdropGroup != null) backdropGroup.alpha = 1f;
-            if (cardRect != null) cardRect.anchoredPosition = Vector2.zero;
+            if (cardRect != null)
+            {
+                cardRect.anchoredPosition = Vector2.zero;
+                cardRect.localScale = Vector3.one;
+            }
 
             if (stepCards != null)
             {
@@ -117,7 +130,7 @@ namespace NyawangSunda.UI
                 {
                     if (stepCards[i] == null) continue;
                     CanvasGroup cg = NyawangUIAnimator.EnsureCanvasGroup(stepCards[i].gameObject);
-                    StartCoroutine(NyawangUIAnimator.AnimateScaleFade(stepCards[i], cg, 0.94f, 1f, 0f, 1f, 0.22f, i * 0.05f, true));
+                    StartCoroutine(NyawangUIAnimator.AnimateScaleFade(stepCards[i], cg, 0.93f, 1f, 0f, 1f, 0.28f, i * 0.045f, true));
                 }
             }
             _animCo = null;
@@ -128,15 +141,21 @@ namespace NyawangSunda.UI
             _isClosing = true;
             float startY = cardRect != null ? cardRect.anchoredPosition.y : 0f;
             float elapsed = 0f;
-            float dur = 0.20f;
+            const float dur = 0.22f;
             while (elapsed < dur)
             {
                 elapsed += Time.unscaledDeltaTime;
-                float n = NyawangUIAnimator.EaseOutCubic(Mathf.Clamp01(elapsed / dur));
-                if (backdropGroup != null) backdropGroup.alpha = Mathf.Lerp(1f, 0f, n);
-                if (cardRect != null) cardRect.anchoredPosition = new Vector2(0f, Mathf.Lerp(startY, -640f, n));
+                float raw = Mathf.Clamp01(elapsed / dur);
+                float ease = NyawangUIAnimator.EmphasizedAccelerate(raw);
+                if (backdropGroup != null) backdropGroup.alpha = Mathf.Lerp(1f, 0f, NyawangUIAnimator.EaseOutCubic(raw));
+                if (cardRect != null)
+                {
+                    cardRect.anchoredPosition = new Vector2(0f, Mathf.LerpUnclamped(startY, -660f, ease));
+                    cardRect.localScale = Vector3.one * Mathf.LerpUnclamped(1f, 0.97f, ease);
+                }
                 yield return null;
             }
+            if (cardRect != null) cardRect.localScale = Vector3.one;
             gameObject.SetActive(false);
             _isClosing = false;
             _animCo = null;

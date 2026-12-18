@@ -36,6 +36,12 @@ namespace NyawangSunda.UI
 
         private readonly Dictionary<string, Sprite> _thumbLookup = new Dictionary<string, Sprite>();
         private Coroutine _entranceCo;
+        private bool _cachedPositions;
+        private Vector2 _heroBasePos;
+        private Vector2 _ctaBasePos;
+        private Vector2 _ctaShadowBasePos;
+        private Vector2 _menuBasePos;
+        private Vector2 _sorotanBasePos;
 
         public event Action OnMulaiScanRequested;
         public event Action OnKoleksiRequested;
@@ -90,8 +96,27 @@ namespace NyawangSunda.UI
             BuildThumbLookup();
         }
 
+        private void CacheEntrancePositions()
+        {
+            if (_cachedPositions) return;
+            _cachedPositions = true;
+            if (heroContainer != null) _heroBasePos = heroContainer.anchoredPosition;
+            if (ctaContainer != null)
+            {
+                _ctaBasePos = ctaContainer.anchoredPosition;
+                if (ctaContainer.parent != null)
+                {
+                    Transform shadowTr = ctaContainer.parent.Find("CTA_Shadow");
+                    if (shadowTr is RectTransform sRt) _ctaShadowBasePos = sRt.anchoredPosition;
+                }
+            }
+            if (menuRowContainer != null) _menuBasePos = menuRowContainer.anchoredPosition;
+            if (sorotanSectionContainer != null) _sorotanBasePos = sorotanSectionContainer.anchoredPosition;
+        }
+
         private void Awake()
         {
+            CacheEntrancePositions();
             BuildThumbLookup();
             if (mulaiScanButton != null) mulaiScanButton.onClick.AddListener(() => OnMulaiScanRequested?.Invoke());
             if (koleksiMenuButton != null) koleksiMenuButton.onClick.AddListener(() => OnKoleksiRequested?.Invoke());
@@ -103,6 +128,7 @@ namespace NyawangSunda.UI
 
         private void OnEnable()
         {
+            CacheEntrancePositions();
             if (_entranceCo != null) StopCoroutine(_entranceCo);
             _entranceCo = StartCoroutine(PlayStaggeredEntrance());
         }
@@ -111,43 +137,44 @@ namespace NyawangSunda.UI
         {
             StopAllCoroutines();
             _entranceCo = null;
-            ResetEntranceContainer(heroContainer);
-            ResetEntranceContainer(ctaContainer);
+            ResetEntranceContainer(heroContainer, _heroBasePos);
+            ResetEntranceContainer(ctaContainer, _ctaBasePos);
             if (ctaContainer != null && ctaContainer.parent != null)
             {
                 Transform shadowTr = ctaContainer.parent.Find("CTA_Shadow");
-                if (shadowTr != null) ResetEntranceContainer(shadowTr.GetComponent<RectTransform>());
+                if (shadowTr != null) ResetEntranceContainer(shadowTr.GetComponent<RectTransform>(), _ctaShadowBasePos);
             }
-            ResetEntranceContainer(menuRowContainer);
-            ResetEntranceContainer(sorotanSectionContainer);
+            ResetEntranceContainer(menuRowContainer, _menuBasePos);
+            ResetEntranceContainer(sorotanSectionContainer, _sorotanBasePos);
         }
 
-        private static void ResetEntranceContainer(RectTransform rt)
+        private static void ResetEntranceContainer(RectTransform rt, Vector2 basePos)
         {
             if (rt == null) return;
             CanvasGroup cg = rt.GetComponent<CanvasGroup>();
             if (cg != null) cg.alpha = 1f;
+            rt.anchoredPosition = basePos;
             rt.localScale = Vector3.one;
         }
 
         private IEnumerator PlayStaggeredEntrance()
         {
             if (heroContainer != null)
-                StartCoroutine(NyawangUIAnimator.AnimateFadeSlide(null, NyawangUIAnimator.EnsureCanvasGroup(heroContainer.gameObject), 0f, 1f, Vector2.zero, Vector2.zero, 0.25f, 0f));
+                StartCoroutine(NyawangUIAnimator.AnimateFadeSlide(heroContainer, NyawangUIAnimator.EnsureCanvasGroup(heroContainer.gameObject), 0f, 1f, _heroBasePos + new Vector2(0f, -14f), _heroBasePos, 0.30f, 0f));
             if (ctaContainer != null)
             {
-                StartCoroutine(NyawangUIAnimator.AnimateFadeSlide(null, NyawangUIAnimator.EnsureCanvasGroup(ctaContainer.gameObject), 0f, 1f, Vector2.zero, Vector2.zero, 0.28f, 0.04f));
+                StartCoroutine(NyawangUIAnimator.AnimateCardSpringIn(ctaContainer, NyawangUIAnimator.EnsureCanvasGroup(ctaContainer.gameObject), _ctaBasePos + new Vector2(0f, -18f), _ctaBasePos, 0.34f, 0.04f, 0.96f));
                 if (ctaContainer.parent != null)
                 {
                     Transform shadowTr = ctaContainer.parent.Find("CTA_Shadow");
-                    if (shadowTr != null)
-                        StartCoroutine(NyawangUIAnimator.AnimateFadeSlide(null, NyawangUIAnimator.EnsureCanvasGroup(shadowTr.gameObject), 0f, 1f, Vector2.zero, Vector2.zero, 0.28f, 0.04f));
+                    if (shadowTr is RectTransform sRt)
+                        StartCoroutine(NyawangUIAnimator.AnimateFadeSlide(sRt, NyawangUIAnimator.EnsureCanvasGroup(sRt.gameObject), 0f, 1f, _ctaShadowBasePos + new Vector2(0f, -18f), _ctaShadowBasePos, 0.34f, 0.04f));
                 }
             }
             if (menuRowContainer != null)
-                StartCoroutine(NyawangUIAnimator.AnimateScaleFade(menuRowContainer, NyawangUIAnimator.EnsureCanvasGroup(menuRowContainer.gameObject), 0.96f, 1f, 0f, 1f, 0.28f, 0.09f, true));
+                StartCoroutine(NyawangUIAnimator.AnimateCardSpringIn(menuRowContainer, NyawangUIAnimator.EnsureCanvasGroup(menuRowContainer.gameObject), _menuBasePos + new Vector2(0f, -20f), _menuBasePos, 0.36f, 0.09f, 0.95f));
             if (sorotanSectionContainer != null)
-                StartCoroutine(NyawangUIAnimator.AnimateScaleFade(sorotanSectionContainer, NyawangUIAnimator.EnsureCanvasGroup(sorotanSectionContainer.gameObject), 0.96f, 1f, 0f, 1f, 0.28f, 0.14f, true));
+                StartCoroutine(NyawangUIAnimator.AnimateCardSpringIn(sorotanSectionContainer, NyawangUIAnimator.EnsureCanvasGroup(sorotanSectionContainer.gameObject), _sorotanBasePos + new Vector2(0f, -22f), _sorotanBasePos, 0.38f, 0.14f, 0.95f));
             yield break;
         }
 

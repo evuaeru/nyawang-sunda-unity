@@ -39,7 +39,25 @@ namespace NyawangSunda.UI
 
         private void OnDisable()
         {
-            if (_entranceCo != null) StopCoroutine(_entranceCo);
+            StopAllCoroutines();
+            _entranceCo = null;
+            if (bannerRect != null)
+            {
+                CanvasGroup cg = bannerRect.GetComponent<CanvasGroup>();
+                if (cg != null) cg.alpha = 1f;
+                bannerRect.localScale = Vector3.one;
+            }
+            if (entryContainers != null)
+            {
+                for (int i = 0; i < entryContainers.Length; i++)
+                {
+                    RectTransform rt = entryContainers[i];
+                    if (rt == null) continue;
+                    CanvasGroup cg = rt.GetComponent<CanvasGroup>();
+                    if (cg != null) cg.alpha = 1f;
+                    rt.localScale = Vector3.one;
+                }
+            }
         }
 
         private IEnumerator PlayEntrance()

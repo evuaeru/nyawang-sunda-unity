@@ -2,6 +2,7 @@ using System.IO;
 using System.Reflection;
 using NUnit.Framework;
 using NyawangSunda.UI;
+using TMPro;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -153,6 +154,25 @@ namespace NyawangSunda.Tests.EditMode
             Assert.IsNotNull(sejRow);
             Assert.IsTrue(ciriRow.GetComponent<HorizontalLayoutGroup>().childControlWidth, "Section_CiriKhas HLG must control child width.");
             Assert.IsTrue(sejRow.GetComponent<HorizontalLayoutGroup>().childControlWidth, "Section_Sejarah HLG must control child width.");
+
+            Transform tutorialTr = viewportGo.transform.Find("Overlay_Tutorial");
+            Assert.IsNotNull(tutorialTr);
+            Transform glowOuter = FindDeepChild(tutorialTr, "TooltipGlow");
+            Transform glowCore = FindDeepChild(tutorialTr, "TooltipGlowCore");
+            Assert.IsNotNull(glowOuter, "Tutorial tooltip must include TooltipGlow ambient halo.");
+            Assert.IsNotNull(glowCore, "Tutorial tooltip must include TooltipGlowCore ambient halo.");
+            Assert.AreEqual("Shape_AmbientGlow", glowOuter.GetComponent<Image>().sprite.name);
+
+            Transform camTr = viewportGo.transform.Find("Screen_CameraAR");
+            Assert.IsNotNull(camTr);
+            Assert.IsNotNull(FindDeepChild(camTr, "Btn_DemoSimDrawer"), "CameraAR must expose Btn_DemoSimDrawer.");
+
+            TMP_Text[] allTexts = viewportGo.GetComponentsInChildren<TMP_Text>(true);
+            foreach (TMP_Text txt in allTexts)
+            {
+                Assert.IsFalse(!string.IsNullOrEmpty(txt.text) && txt.text.Contains("\u2014"),
+                    $"TMP_Text '{txt.name}' contains forbidden AI em-dash.");
+            }
         }
 
         private static int CountMissingScriptsRecursive(GameObject go)

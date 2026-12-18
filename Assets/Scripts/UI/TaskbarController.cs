@@ -121,12 +121,13 @@ namespace NyawangSunda.UI
         {
             if (rt == null) yield break;
             float elapsed = 0f;
-            float dur = 0.22f;
+            const float dur = 0.28f;
             while (elapsed < dur)
             {
                 elapsed += Time.unscaledDeltaTime;
                 float n = Mathf.Clamp01(elapsed / dur);
-                float s = 1f + Mathf.Sin(n * Mathf.PI) * 0.20f;
+                float ease = NyawangUIAnimator.EaseOutBack(n, 1.35f);
+                float s = Mathf.LerpUnclamped(0.84f, 1f, ease);
                 rt.localScale = Vector3.one * s;
                 yield return null;
             }
