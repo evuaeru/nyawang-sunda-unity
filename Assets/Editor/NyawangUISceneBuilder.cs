@@ -192,7 +192,12 @@ namespace NyawangSunda.Editor
                 out Button liveCardDetailBtn,
                 out Button liveCardCloseBtn);
             ARResultController resultCtrl = BuildARResultScreen(phoneViewport.transform, stageRt, modelSpinRoot, senjataModel, batikModel, rumahModel, out RectTransform arBackRt);
-            resultCtrl.ConfigurePedestal(modelSpinRoot.Find("PedestalBase")?.gameObject, modelSpinRoot.Find("PedestalTrim")?.gameObject);
+            Camera stageCam = modelSpinRoot.parent != null ? modelSpinRoot.parent.GetComponentInChildren<Camera>(true) : null;
+            resultCtrl.ConfigurePedestal(
+                modelSpinRoot.Find("PedestalBase")?.gameObject,
+                modelSpinRoot.Find("PedestalTrim")?.gameObject,
+                stageCam,
+                modelSpinRoot.Find("ARSummonRing")?.gameObject);
             cameraCtrl.ConfigureLiveAROverlay(liveOverlayRaw, resultCtrl, liveCardBar, liveCardTitleTxt, liveCardDetailBtn, liveCardCloseBtn);
             CreditScreenController creditCtrl = BuildCreditScreen(phoneViewport.transform);
 
@@ -1729,6 +1734,7 @@ namespace NyawangSunda.Editor
 
             CreatePrimitivePart("PedestalBase", spinRoot, PrimitiveType.Cylinder, new Vector3(0f, -0.45f, 0f), new Vector3(1.1f, 0.08f, 1.1f), Vector3.zero, matWood);
             CreatePrimitivePart("PedestalTrim", spinRoot, PrimitiveType.Cylinder, new Vector3(0f, -0.36f, 0f), new Vector3(0.95f, 0.03f, 0.95f), Vector3.zero, matGold);
+            CreateSummonRingObject(spinRoot, shader);
 
             GameObject kujangFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Replacement_FBX/Senjata/Kujang_Replacement_Dagger2.fbx");
             GameObject batikFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Replacement_FBX/Batik/Batik_Replacement_Scroll.fbx");
@@ -1782,6 +1788,142 @@ namespace NyawangSunda.Editor
             UnityEngine.Object.DestroyImmediate(go.GetComponent<Collider>());
             Renderer r = go.GetComponent<Renderer>();
             if (r != null && mat != null) r.sharedMaterial = mat;
+        }
+
+        private static GameObject CreateSummonRingObject(Transform parent, Shader shader)
+        {
+            GameObject ringGo = new GameObject("ARSummonRing", typeof(MeshFilter), typeof(MeshRenderer));
+            ringGo.transform.SetParent(parent, false);
+            ringGo.transform.localPosition = new Vector3(0f, -0.326f, 0f);
+            ringGo.transform.localRotation = Quaternion.identity;
+            ringGo.transform.localScale = Vector3.one;
+
+            Mesh ringMesh = CreateOrLoadSummonRingMesh();
+            MeshFilter mf = ringGo.GetComponent<MeshFilter>();
+            mf.sharedMesh = ringMesh;
+
+            Material ringMat = CreateOrLoadSummonRingMaterial(shader);
+            MeshRenderer mr = ringGo.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = ringMat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+
+            ringGo.SetActive(false);
+            return ringGo;
+        }
+
+        private static Material CreateOrLoadSummonRingMaterial(Shader shader)
+        {
+            string matPath = MaterialsDir + "/Mat_ARSummonRing.mat";
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (mat == null)
+            {
+                mat = new Material(shader) { color = GoldAccent };
+                if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.78f);
+                if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 0.80f);
+                if (mat.HasProperty("_EmissionColor"))
+                {
+                    mat.EnableKeyword("_EMISSION");
+                    mat.SetColor("_EmissionColor", new Color(0.45f, 0.33f, 0.08f, 1f));
+                }
+                AssetDatabase.CreateAsset(mat, matPath);
+            }
+            return mat;
+        }
+
+        private static Mesh CreateOrLoadSummonRingMesh()
+        {
+            string meshPath = MaterialsDir + "/ARSummonRingMesh.asset";
+            Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
+            if (existing != null && existing.vertexCount > 100)
+            {
+                return existing;
+            }
+            if (existing != null)
+            {
+                AssetDatabase.DeleteAsset(meshPath);
+            }
+
+            List<Vector3> verts = new List<Vector3>();
+            List<Vector3> normals = new List<Vector3>();
+            List<int> tris = new List<int>();
+
+            AppendBeveledRingBand(verts, normals, tris, 0.370f, 0.430f, 0.008f, 0f, 360f, 48);
+            AppendBeveledRingBand(verts, normals, tris, 0.255f, 0.285f, 0.006f, 0f, 360f, 48);
+
+            for (int q = 0; q < 4; q++)
+            {
+                float centerDeg = q * 90f;
+                AppendBeveledRingBand(verts, normals, tris, 0.422f, 0.472f, 0.009f, centerDeg - 5f, centerDeg + 5f, 3);
+            }
+
+            Mesh mesh = new Mesh { name = "ARSummonRingMesh" };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(normals);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            AssetDatabase.CreateAsset(mesh, meshPath);
+            return mesh;
+        }
+
+        private static void AppendBeveledRingBand(
+            List<Vector3> verts,
+            List<Vector3> normals,
+            List<int> tris,
+            float rInner,
+            float rOuter,
+            float halfH,
+            float startDeg,
+            float endDeg,
+            int segments)
+        {
+            float stepRad = ((endDeg - startDeg) * Mathf.Deg2Rad) / segments;
+            float startRad = startDeg * Mathf.Deg2Rad;
+
+            for (int i = 0; i < segments; i++)
+            {
+                float a0 = startRad + i * stepRad;
+                float a1 = a0 + stepRad;
+                float c0 = Mathf.Cos(a0), s0 = Mathf.Sin(a0);
+                float c1 = Mathf.Cos(a1), s1 = Mathf.Sin(a1);
+
+                Vector3 i0Top = new Vector3(c0 * rInner, halfH, s0 * rInner);
+                Vector3 i1Top = new Vector3(c1 * rInner, halfH, s1 * rInner);
+                Vector3 o0Top = new Vector3(c0 * rOuter, halfH, s0 * rOuter);
+                Vector3 o1Top = new Vector3(c1 * rOuter, halfH, s1 * rOuter);
+
+                Vector3 i0Bot = new Vector3(c0 * rInner, -halfH, s0 * rInner);
+                Vector3 i1Bot = new Vector3(c1 * rInner, -halfH, s1 * rInner);
+                Vector3 o0Bot = new Vector3(c0 * rOuter, -halfH, s0 * rOuter);
+                Vector3 o1Bot = new Vector3(c1 * rOuter, -halfH, s1 * rOuter);
+
+                // Top face (+Y)
+                int b = verts.Count;
+                verts.Add(i0Top); verts.Add(i1Top); verts.Add(o1Top); verts.Add(o0Top);
+                for (int n = 0; n < 4; n++) normals.Add(Vector3.up);
+                tris.Add(b + 0); tris.Add(b + 1); tris.Add(b + 2);
+                tris.Add(b + 0); tris.Add(b + 2); tris.Add(b + 3);
+
+                // Outer rim (+radial)
+                b = verts.Count;
+                verts.Add(o0Bot); verts.Add(o0Top); verts.Add(o1Top); verts.Add(o1Bot);
+                normals.Add(new Vector3(c0, 0.25f, s0).normalized);
+                normals.Add(new Vector3(c0, 0.25f, s0).normalized);
+                normals.Add(new Vector3(c1, 0.25f, s1).normalized);
+                normals.Add(new Vector3(c1, 0.25f, s1).normalized);
+                tris.Add(b + 0); tris.Add(b + 1); tris.Add(b + 2);
+                tris.Add(b + 0); tris.Add(b + 2); tris.Add(b + 3);
+
+                // Inner rim (-radial)
+                b = verts.Count;
+                verts.Add(i0Bot); verts.Add(i1Top); verts.Add(i0Top); verts.Add(i1Bot);
+                normals.Add(new Vector3(-c0, 0.25f, -s0).normalized);
+                normals.Add(new Vector3(-c1, 0.25f, -s1).normalized);
+                normals.Add(new Vector3(-c0, 0.25f, -s0).normalized);
+                normals.Add(new Vector3(-c1, 0.25f, -s1).normalized);
+                tris.Add(b + 0); tris.Add(b + 1); tris.Add(b + 2);
+                tris.Add(b + 0); tris.Add(b + 3); tris.Add(b + 1);
+            }
         }
 
         // ------------------------------------------------------------------

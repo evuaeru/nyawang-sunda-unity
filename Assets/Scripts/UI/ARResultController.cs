@@ -25,8 +25,10 @@ namespace NyawangSunda.UI
         [Header("3D Preview Stage")]
         [SerializeField] private RawImage stageRawImage;
         [SerializeField] private Transform modelSpinRoot;
+        [SerializeField] private Camera stageCamera;
         [SerializeField] private GameObject pedestalBase;
         [SerializeField] private GameObject pedestalTrim;
+        [SerializeField] private GameObject liveSummonRing;
         [SerializeField] private GameObject senjataPlaceholder;
         [SerializeField] private GameObject batikPlaceholder;
         [SerializeField] private GameObject rumahPlaceholder;
@@ -121,10 +123,12 @@ namespace NyawangSunda.UI
             infoScrollRect = infoScroll;
         }
 
-        public void ConfigurePedestal(GameObject baseGo, GameObject trimGo)
+        public void ConfigurePedestal(GameObject baseGo, GameObject trimGo, Camera stageCam = null, GameObject summonRing = null)
         {
             pedestalBase = baseGo;
             pedestalTrim = trimGo;
+            if (stageCam != null) stageCamera = stageCam;
+            if (summonRing != null) liveSummonRing = summonRing;
         }
 
         private void Awake()
@@ -185,6 +189,7 @@ namespace NyawangSunda.UI
         {
             if (item == null) return;
             SetPedestalVisible(true);
+            ApplyStageCameraPreset(false);
 
             if (darkARBackdrop != null) darkARBackdrop.SetActive(!studioPreviewMode);
             if (creamStudioBackdrop != null) creamStudioBackdrop.SetActive(studioPreviewMode);
@@ -259,18 +264,48 @@ namespace NyawangSunda.UI
                 Transform t = modelSpinRoot.Find("PedestalTrim");
                 if (t != null) pedestalTrim = t.gameObject;
             }
+            if (liveSummonRing == null && modelSpinRoot != null)
+            {
+                Transform ring = modelSpinRoot.Find("ARSummonRing");
+                if (ring != null) liveSummonRing = ring.gameObject;
+            }
             if (pedestalBase != null) pedestalBase.SetActive(visible);
             if (pedestalTrim != null) pedestalTrim.SetActive(visible);
+            if (liveSummonRing != null) liveSummonRing.SetActive(!visible);
+        }
+
+        private void ApplyStageCameraPreset(bool elevatedLiveAR)
+        {
+            if (stageCamera == null && modelSpinRoot != null && modelSpinRoot.parent != null)
+            {
+                stageCamera = modelSpinRoot.parent.GetComponentInChildren<Camera>(true);
+            }
+            if (stageCamera == null) return;
+
+            if (elevatedLiveAR)
+            {
+                // Elevated 21-degree downward look makes objects feel planted directly atop the physical card surface.
+                stageCamera.transform.localPosition = new Vector3(0f, 1.48f, -3.45f);
+                stageCamera.transform.localRotation = Quaternion.Euler(21f, 0f, 0f);
+                stageCamera.fieldOfView = 34f;
+            }
+            else
+            {
+                stageCamera.transform.localPosition = new Vector3(0f, 0.65f, -3.55f);
+                stageCamera.transform.localRotation = Quaternion.Euler(8f, 0f, 0f);
+                stageCamera.fieldOfView = 34f;
+            }
         }
 
         public void ShowLiveCardModel(CulturalItemData item)
         {
             if (item == null) return;
             SetPedestalVisible(false);
+            ApplyStageCameraPreset(true);
             ShowCulturalModel(item);
             if (modelSpinRoot != null) modelSpinRoot.localScale = Vector3.one;
             _yawAngle = -14f;
-            _pitchAngle = 10f;
+            _pitchAngle = 6f;
             _isAutoRotating = true;
             ApplyStageRotation();
         }

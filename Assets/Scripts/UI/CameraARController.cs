@@ -70,13 +70,22 @@ namespace NyawangSunda.UI
         private bool _lastStandbyState;
         private int _manualRotateOffsetQuarterTurns;
         private float _nextMarkerScanTime;
+        private float _lastFallbackScanTime;
         private string _pendingMatchId;
         private int _pendingMatchHits;
         private float _lastMatchCandidateTime;
         private CulturalItemData _activeLiveItem;
         private float _lastLiveTrackSeenTime;
+        private Vector2 _trackedCardCenter;
+        private float _trackedCardHeight = 260f;
+        private float _trackedCardRoll;
         private Vector2 _targetLivePos;
         private Vector2 _targetLiveSize = new Vector2(240f, 437f);
+        private float _targetLiveRoll;
+        private float _liveSummonPopElapsed = 1f;
+        private const float LiveSummonPopDuration = 0.36f;
+        private const float LiveTrackIntervalLocked = 0.033f;
+        private const float LiveTrackIntervalAcquire = 0.16f;
         private ViewportOrientationMode _cameraOrientationPref = ViewportOrientationMode.Auto;
         private bool _lastAppliedLandscape;
         private bool _isScanning;
@@ -264,6 +273,7 @@ namespace NyawangSunda.UI
             _manualMirrorFix = false;
             _pendingMatchId = null;
             _pendingMatchHits = 0;
+            _lastFallbackScanTime = 0f;
             _nextMarkerScanTime = Time.unscaledTime + 0.35f;
             ClearLiveAROverlay();
             if (reticleImage != null) reticleImage.color = Color.white;
@@ -386,26 +396,47 @@ namespace NyawangSunda.UI
             {
                 arResultController?.StepLiveSpin(Time.unscaledDeltaTime);
                 RectTransform rt = liveAROverlayRaw.rectTransform;
-                float lerpT = 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime);
+                float lerpT = 1f - Mathf.Exp(-18f * Time.unscaledDeltaTime);
                 rt.anchoredPosition = Vector2.Lerp(rt.anchoredPosition, _targetLivePos, lerpT);
                 rt.sizeDelta = Vector2.Lerp(rt.sizeDelta, _targetLiveSize, lerpT);
+
+                float nextZ = Mathf.LerpAngle(rt.localEulerAngles.z, _targetLiveRoll, lerpT);
+                rt.localEulerAngles = new Vector3(0f, 0f, nextZ);
+
+                if (_liveSummonPopElapsed < LiveSummonPopDuration)
+                {
+                    _liveSummonPopElapsed += Time.unscaledDeltaTime;
+                    float progress = Mathf.Clamp01(_liveSummonPopElapsed / LiveSummonPopDuration);
+                    float popScale = progress >= 1f
+                        ? 1f
+                        : Mathf.Max(0.12f, NyawangUIAnimator.EaseOutBack(progress, 1.35f));
+                    rt.localScale = new Vector3(popScale, popScale, 1f);
+                }
+                else if (rt.localScale != Vector3.one)
+                {
+                    rt.localScale = Vector3.one;
+                }
             }
 
-            if (!_usingVuforia && (Time.unscaledTime - _lastLiveTrackSeenTime) > 2.2f)
+            if (!_usingVuforia && (Time.unscaledTime - _lastLiveTrackSeenTime) > 2.0f)
             {
                 ClearLiveAROverlay();
             }
         }
 
-        private void ActivateLiveAROverlay(CulturalItemData item, Vector2 cardCenter, float cardHeight, bool showScreenOverlayModel)
+        private void ActivateLiveAROverlay(CulturalItemData item, Vector2 cardCenter, float cardHeight, bool showScreenOverlayModel, float cardRollDeg = 0f)
         {
             if (item == null) return;
             bool isSame = _activeLiveItem != null && _activeLiveItem.id == item.id;
             _activeLiveItem = item;
             _lastLiveTrackSeenTime = Time.unscaledTime;
+            _trackedCardCenter = cardCenter;
+            _trackedCardHeight = Mathf.Clamp(cardHeight, 120f, 680f);
+            _trackedCardRoll = cardRollDeg;
 
             if (!isSame)
             {
+                _liveSummonPopElapsed = 0f;
                 OnCardUnlockedSilent?.Invoke(item);
                 if (showScreenOverlayModel && arResultController != null)
                 {
@@ -413,20 +444,36 @@ namespace NyawangSunda.UI
                 }
             }
 
-            float targetH = Mathf.Clamp(cardHeight * 1.60f, 280f, 540f);
-            float targetW = targetH * (720f / 1312f) * 1.15f;
+            float targetH = Mathf.Clamp(_trackedCardHeight * 1.48f, 190f, 680f);
+            float targetW = targetH * (720f / 1312f);
+            float rad = cardRollDeg * Mathf.Deg2Rad;
+            float cosR = Mathf.Cos(rad);
+            float sinR = Mathf.Sin(rad);
+            Vector2 cardUpAxis = new Vector2(-sinR, cosR);
+
+            // Card medallion sits +0.127*cardH above geometric center; elevated ARPreviewCamera places model base + ring at -0.188*targetH.
+            Vector2 medallionCenter = cardCenter + cardUpAxis * (_trackedCardHeight * 0.127f);
+
             _targetLiveSize = new Vector2(targetW, targetH);
-            _targetLivePos = cardCenter + new Vector2(0f, cardHeight * 0.14f);
+            _targetLivePos = medallionCenter + cardUpAxis * (targetH * 0.188f);
+            _targetLiveRoll = cardRollDeg;
 
             if (liveAROverlayRaw != null)
             {
                 if (showScreenOverlayModel)
                 {
+                    RectTransform rt = liveAROverlayRaw.rectTransform;
                     if (!liveAROverlayRaw.gameObject.activeSelf)
                     {
-                        liveAROverlayRaw.rectTransform.anchoredPosition = _targetLivePos;
-                        liveAROverlayRaw.rectTransform.sizeDelta = _targetLiveSize;
+                        rt.anchoredPosition = _targetLivePos;
+                        rt.sizeDelta = _targetLiveSize;
+                        rt.localEulerAngles = new Vector3(0f, 0f, _targetLiveRoll);
+                        rt.localScale = new Vector3(0.15f, 0.15f, 1f);
                         liveAROverlayRaw.gameObject.SetActive(true);
+                    }
+                    else if (!isSame)
+                    {
+                        rt.localScale = new Vector3(0.15f, 0.15f, 1f);
                     }
                 }
                 else
@@ -437,14 +484,25 @@ namespace NyawangSunda.UI
 
             if (liveCardActionBar != null) liveCardActionBar.SetActive(true);
             if (liveCardTitleLabel != null) liveCardTitleLabel.text = $"{item.title} • 3D AR";
-            if (reticleImage != null) reticleImage.color = new Color(0.24f, 0.85f, 0.48f, isSame ? 0.25f : 0.70f);
+            if (reticleImage != null) reticleImage.color = new Color(0.24f, 0.85f, 0.48f, isSame ? 0.18f : 0.65f);
             if (hintStatusText != null) hintStatusText.text = $"3D {item.title} di atas kartu • Geser objek untuk putar";
         }
 
         public void ClearLiveAROverlay()
         {
             _activeLiveItem = null;
-            if (liveAROverlayRaw != null) liveAROverlayRaw.gameObject.SetActive(false);
+            _trackedCardCenter = Vector2.zero;
+            _trackedCardHeight = 260f;
+            _trackedCardRoll = 0f;
+            _targetLiveRoll = 0f;
+            _liveSummonPopElapsed = 1f;
+            if (liveAROverlayRaw != null)
+            {
+                RectTransform rt = liveAROverlayRaw.rectTransform;
+                rt.localScale = Vector3.one;
+                rt.localEulerAngles = Vector3.zero;
+                liveAROverlayRaw.gameObject.SetActive(false);
+            }
             if (liveCardActionBar != null) liveCardActionBar.SetActive(false);
             if (reticleImage != null) reticleImage.color = Color.white;
             arResultController?.SetPedestalVisible(true);
@@ -479,7 +537,7 @@ namespace NyawangSunda.UI
             {
                 return;
             }
-            _nextMarkerScanTime = now + 0.16f;
+            _nextMarkerScanTime = now + (_activeLiveItem != null ? LiveTrackIntervalLocked : LiveTrackIntervalAcquire);
 
             if (_markerDetector.TemplateCount == 0)
             {
@@ -529,6 +587,38 @@ namespace NyawangSunda.UI
 
             if (_containerRt == null) _containerRt = GetComponent<RectTransform>();
 
+            if (_activeLiveItem != null)
+            {
+                if (_markerDetector.TryTrackLockedCard(
+                        buffer,
+                        texW,
+                        texH,
+                        _containerRt,
+                        cameraRawImage.rectTransform,
+                        cameraRawImage.uvRect,
+                        _activeLiveItem,
+                        _trackedCardCenter,
+                        _trackedCardHeight,
+                        _trackedCardRoll,
+                        out Vector2 trackedCenter,
+                        out float trackedHeight,
+                        out float trackedRollDeg,
+                        out _))
+                {
+                    _pendingMatchId = _activeLiveItem.id;
+                    _pendingMatchHits = 2;
+                    _lastMatchCandidateTime = now;
+                    ActivateLiveAROverlay(_activeLiveItem, trackedCenter, trackedHeight, true, trackedRollDeg);
+                    return;
+                }
+
+                if ((now - _lastFallbackScanTime) < 0.24f)
+                {
+                    return;
+                }
+                _lastFallbackScanTime = now;
+            }
+
             bool matched = _markerDetector.TryMatchNormalizedBoxes(
                 buffer,
                 texW,
@@ -549,7 +639,7 @@ namespace NyawangSunda.UI
                     _pendingMatchId = match.id;
                     _pendingMatchHits = 2;
                     _lastMatchCandidateTime = now;
-                    ActivateLiveAROverlay(match, _markerDetector.LastDetectedCenter, _markerDetector.LastDetectedHeight, true);
+                    ActivateLiveAROverlay(match, _markerDetector.LastDetectedCenter, _markerDetector.LastDetectedHeight, true, _trackedCardRoll);
                     return;
                 }
 
@@ -568,9 +658,9 @@ namespace NyawangSunda.UI
                 {
                     _pendingMatchHits = 0;
                     _pendingMatchId = null;
-                    ActivateLiveAROverlay(match, _markerDetector.LastDetectedCenter, _markerDetector.LastDetectedHeight, true);
+                    ActivateLiveAROverlay(match, _markerDetector.LastDetectedCenter, _markerDetector.LastDetectedHeight, true, 0f);
                 }
-                else
+                else if (_activeLiveItem == null)
                 {
                     reticleImage.color = new Color32(0xFF, 0xE1, 0x69, 0xFF);
                     if (hintStatusText != null) hintStatusText.text = $"Mengunci kartu {match.title}...";

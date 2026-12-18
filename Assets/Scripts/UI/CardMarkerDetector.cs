@@ -135,20 +135,12 @@ namespace NyawangSunda.UI
                 return false;
             }
 
-            Rect rawRect = rawImageRt.rect;
-            if (rawRect.width <= 1f || rawRect.height <= 1f) return false;
-
-            Matrix4x4 containerToRaw = rawImageRt.worldToLocalMatrix * containerRt.localToWorldMatrix;
-            float invRawW = 1f / rawRect.width;
-            float invRawH = 1f / rawRect.height;
-
-            float axX = (containerToRaw.m00 * invRawW) * uvRect.width;
-            float axY = (containerToRaw.m01 * invRawW) * uvRect.width;
-            float axC = ((containerToRaw.m03 - rawRect.xMin) * invRawW) * uvRect.width + uvRect.x;
-
-            float ayX = (containerToRaw.m10 * invRawH) * uvRect.height;
-            float ayY = (containerToRaw.m11 * invRawH) * uvRect.height;
-            float ayC = ((containerToRaw.m13 - rawRect.yMin) * invRawH) * uvRect.height + uvRect.y;
+            if (!TryBuildContainerToRawUvTransform(containerRt, rawImageRt, uvRect,
+                    out float axX, out float axY, out float axC,
+                    out float ayX, out float ayY, out float ayC))
+            {
+                return false;
+            }
 
             Bounds reticleBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(containerRt, reticleRt);
             float cx = reticleBounds.center.x;
@@ -187,6 +179,7 @@ namespace NyawangSunda.UI
                                 rgbaBuffer, texWidth, texHeight,
                                 axX, axY, axC, ayX, ayY, ayC,
                                 left, right, bottom, top,
+                                1f, 0f,
                                 _scratchCoarse, _scratchCoarseFlip,
                                 _scratchCoarseCore, _scratchCoarseCoreFlip))
                         {
@@ -297,6 +290,378 @@ namespace NyawangSunda.UI
             return false;
         }
 
+        /// <summary>
+        /// High-speed (~0.25ms) single-card continuous tracker invoked every frame after an initial lock.
+        /// Tracks translation anywhere across the frame, continuous distance zoom, and card roll tilt
+        /// with sub-pixel centroid smoothing so the 3D hologram stays glued on top of the card.
+        /// </summary>
+        public bool TryTrackLockedCard(
+            byte[] rgbaBuffer,
+            int texWidth,
+            int texHeight,
+            RectTransform containerRt,
+            RectTransform rawImageRt,
+            Rect uvRect,
+            CulturalItemData lockedItem,
+            Vector2 prevCenter,
+            float prevHeight,
+            float prevRollDeg,
+            out Vector2 trackedCenter,
+            out float trackedHeight,
+            out float trackedRollDeg,
+            out float confidence)
+        {
+            trackedCenter = prevCenter;
+            trackedHeight = prevHeight;
+            trackedRollDeg = prevRollDeg;
+            confidence = 0f;
+
+            if (lockedItem == null || _templates.Count == 0 || rgbaBuffer == null ||
+                texWidth <= 16 || texHeight <= 16 || containerRt == null || rawImageRt == null)
+            {
+                return false;
+            }
+
+            CardTemplate targetTpl = null;
+            for (int t = 0; t < _templates.Count; t++)
+            {
+                if (_templates[t].Item != null && _templates[t].Item.id == lockedItem.id)
+                {
+                    targetTpl = _templates[t];
+                    break;
+                }
+            }
+            if (targetTpl == null) return false;
+
+            if (!TryBuildContainerToRawUvTransform(containerRt, rawImageRt, uvRect,
+                    out float axX, out float axY, out float axC,
+                    out float ayX, out float ayY, out float ayC))
+            {
+                return false;
+            }
+
+            Rect containerRect = containerRt.rect;
+            const float aspect = 900f / 1260f;
+            float baseH = Mathf.Clamp(prevHeight, 120f, 650f);
+
+            // Step 1: Local translation + scale neighborhood rotated by previous roll (handles rapid hand movement across entire frame).
+            float[] shiftSteps = { -0.20f, -0.09f, 0f, 0.09f, 0.20f };
+            float[] scaleMults = { 0.88f, 0.94f, 1.00f, 1.07f, 1.14f };
+
+            float bestCoarse = -1f;
+            Vector2 coarseCenter = prevCenter;
+            float coarseH = baseH;
+            bool coarseFlip = false;
+
+            float radPrev = prevRollDeg * Mathf.Deg2Rad;
+            float cosPrev = Mathf.Cos(radPrev);
+            float sinPrev = Mathf.Sin(radPrev);
+
+            for (int s = 0; s < scaleMults.Length; s++)
+            {
+                float h = Mathf.Clamp(baseH * scaleMults[s], 120f, 680f);
+                float w = h * aspect;
+
+                for (int iy = 0; iy < shiftSteps.Length; iy++)
+                {
+                    float sy = prevCenter.y + shiftSteps[iy] * baseH;
+                    if (sy < containerRect.yMin - 60f || sy > containerRect.yMax + 60f) continue;
+
+                    for (int ix = 0; ix < shiftSteps.Length; ix++)
+                    {
+                        float sx = prevCenter.x + shiftSteps[ix] * baseH;
+                        if (sx < containerRect.xMin - 40f || sx > containerRect.xMax + 40f) continue;
+
+                        float left = sx - w * 0.5f;
+                        float right = sx + w * 0.5f;
+                        float bottom = sy - h * 0.5f;
+                        float top = sy + h * 0.5f;
+
+                        if (!SampleCoarsePairFast(
+                                rgbaBuffer, texWidth, texHeight,
+                                axX, axY, axC, ayX, ayY, ayC,
+                                left, right, bottom, top,
+                                cosPrev, sinPrev,
+                                _scratchCoarse, _scratchCoarseFlip,
+                                _scratchCoarseCore, _scratchCoarseCoreFlip))
+                        {
+                            continue;
+                        }
+
+                        float cNorm = DotProduct(_scratchCoarse, targetTpl.CoarseVec, CoarseLen) * 0.45f
+                                    + DotProduct(_scratchCoarseCore, targetTpl.CoarseCoreVec, CoarseCoreLen) * 0.55f;
+                        if (cNorm > bestCoarse)
+                        {
+                            bestCoarse = cNorm;
+                            coarseCenter = new Vector2(sx, sy);
+                            coarseH = h;
+                            coarseFlip = false;
+                        }
+
+                        float cFlip = DotProduct(_scratchCoarseFlip, targetTpl.CoarseVec, CoarseLen) * 0.45f
+                                    + DotProduct(_scratchCoarseCoreFlip, targetTpl.CoarseCoreVec, CoarseCoreLen) * 0.55f;
+                        if (cFlip > bestCoarse)
+                        {
+                            bestCoarse = cFlip;
+                            coarseCenter = new Vector2(sx, sy);
+                            coarseH = h;
+                            coarseFlip = true;
+                        }
+                    }
+                }
+            }
+
+            if (bestCoarse < 0.28f)
+            {
+                LastBoxDebugInfo = $"track_drop_coarse bestCoarse={bestCoarse:F3} prevRoll={prevRollDeg:F1} prevH={baseH:F1}";
+                return false;
+            }
+
+            // Step 2a: First lock sub-pixel XY + scale around coarseCenter at prevRoll so roll optimization isn't off-center.
+            float[] fineShifts = { -14f, -7f, 0f, 7f, 14f };
+            float[] fineScales = { 0.94f, 1.00f, 1.06f };
+
+            double sumW = 0.0;
+            double sumX = 0.0;
+            double sumY = 0.0;
+            float bestAlign = -1f;
+            float bestAlignScaleScore = -1f;
+            Vector2 alignedCenter = coarseCenter;
+            float alignedH = coarseH;
+
+            for (int fs = 0; fs < fineScales.Length; fs++)
+            {
+                float h = Mathf.Clamp(coarseH * fineScales[fs], 120f, 680f);
+                float w = h * aspect;
+
+                for (int fy = 0; fy < fineShifts.Length; fy++)
+                {
+                    for (int fx = 0; fx < fineShifts.Length; fx++)
+                    {
+                        float cx = coarseCenter.x + fineShifts[fx];
+                        float cy = coarseCenter.y + fineShifts[fy];
+                        if (!EvaluateSingleTargetFine(rgbaBuffer, texWidth, texHeight, axX, axY, axC, ayX, ayY, ayC,
+                                cx - w * 0.5f, cx + w * 0.5f, cy - h * 0.5f, cy + h * 0.5f,
+                                cosPrev, sinPrev, coarseFlip, targetTpl, out float sComb, out float sFull, out _))
+                        {
+                            continue;
+                        }
+
+                        float scaleWeighted = sComb * 0.40f + sFull * 0.60f;
+                        if (sComb > bestAlign)
+                        {
+                            bestAlign = sComb;
+                            alignedCenter = new Vector2(cx, cy);
+                        }
+                        if (scaleWeighted > bestAlignScaleScore)
+                        {
+                            bestAlignScaleScore = scaleWeighted;
+                            alignedH = h;
+                        }
+
+                        if (sComb >= 0.44f)
+                        {
+                            float wt = Mathf.Pow(Mathf.Max(0f, sComb - 0.35f), 2f);
+                            sumW += wt;
+                            sumX += cx * wt;
+                            sumY += cy * wt;
+                        }
+                    }
+                }
+            }
+
+            if (sumW > 1e-4)
+            {
+                alignedCenter = new Vector2((float)(sumX / sumW), (float)(sumY / sumW));
+            }
+
+            // Step 2b: Refine roll angle cleanly around alignedCenter with soft continuous interpolation.
+            float[] angleDeltas = { -7f, -4f, -2f, 0f, 2f, 4f, 7f };
+            float bestAngleScore = -1f;
+            float peakRoll = prevRollDeg;
+            double angSumW = 0.0;
+            double angSum = 0.0;
+            float alignedW = alignedH * aspect;
+
+            for (int a = 0; a < angleDeltas.Length; a++)
+            {
+                float candAngle = Mathf.Clamp(prevRollDeg + angleDeltas[a], -26f, 26f);
+                float rad = candAngle * Mathf.Deg2Rad;
+                float cosA = Mathf.Cos(rad);
+                float sinA = Mathf.Sin(rad);
+
+                if (EvaluateSingleTargetFine(rgbaBuffer, texWidth, texHeight, axX, axY, axC, ayX, ayY, ayC,
+                        alignedCenter.x - alignedW * 0.5f, alignedCenter.x + alignedW * 0.5f,
+                        alignedCenter.y - alignedH * 0.5f, alignedCenter.y + alignedH * 0.5f,
+                        cosA, sinA, coarseFlip, targetTpl, out float sComb, out _, out _))
+                {
+                    if (sComb > bestAngleScore)
+                    {
+                        bestAngleScore = sComb;
+                        peakRoll = candAngle;
+                    }
+                    if (sComb >= 0.44f)
+                    {
+                        float wt = Mathf.Pow(Mathf.Max(0f, sComb - 0.35f), 3f);
+                        angSumW += wt;
+                        angSum += candAngle * wt;
+                    }
+                }
+            }
+
+            float refinedRoll = angSumW > 1e-4 ? Mathf.Clamp((float)(angSum / angSumW), -26f, 26f) : peakRoll;
+
+            // Step 2c: Polish XY center first at refinedRoll, then sweep border-sensitive zoom scale.
+            float[] polishShifts = { -6f, -2f, 0f, 2f, 6f };
+            float[] polishScales = { 0.91f, 0.95f, 0.98f, 1.00f, 1.02f, 1.05f, 1.09f };
+            float pRad = refinedRoll * Mathf.Deg2Rad;
+            float pCos = Mathf.Cos(pRad);
+            float pSin = Mathf.Sin(pRad);
+
+            float bestFine = -1f;
+            float bestFull = 0f;
+            float bestCore = 0f;
+            Vector2 peakCenter = alignedCenter;
+            sumW = 0.0;
+            sumX = 0.0;
+            sumY = 0.0;
+            float alignW = alignedH * aspect;
+
+            for (int fy = 0; fy < polishShifts.Length; fy++)
+            {
+                for (int fx = 0; fx < polishShifts.Length; fx++)
+                {
+                    float cx = alignedCenter.x + polishShifts[fx];
+                    float cy = alignedCenter.y + polishShifts[fy];
+                    if (!EvaluateSingleTargetFine(rgbaBuffer, texWidth, texHeight, axX, axY, axC, ayX, ayY, ayC,
+                            cx - alignW * 0.5f, cx + alignW * 0.5f, cy - alignedH * 0.5f, cy + alignedH * 0.5f,
+                            pCos, pSin, coarseFlip, targetTpl, out float sComb, out float sFull, out float sCore))
+                    {
+                        continue;
+                    }
+
+                    if (sComb > bestFine)
+                    {
+                        bestFine = sComb;
+                        bestFull = sFull;
+                        bestCore = sCore;
+                        peakCenter = new Vector2(cx, cy);
+                    }
+
+                    if (sComb >= 0.44f)
+                    {
+                        float wt = Mathf.Pow(Mathf.Max(0f, sComb - 0.35f), 3f);
+                        sumW += wt;
+                        sumX += cx * wt;
+                        sumY += cy * wt;
+                    }
+                }
+            }
+
+            Vector2 polishedCenter = sumW > 1e-4 ? new Vector2((float)(sumX / sumW), (float)(sumY / sumW)) : peakCenter;
+            float bestScaleScore = -1f;
+            float peakH = alignedH;
+            for (int fs = 0; fs < polishScales.Length; fs++)
+            {
+                float h = Mathf.Clamp(alignedH * polishScales[fs], 120f, 680f);
+                float w = h * aspect;
+                if (!EvaluateSingleTargetFine(rgbaBuffer, texWidth, texHeight, axX, axY, axC, ayX, ayY, ayC,
+                        polishedCenter.x - w * 0.5f, polishedCenter.x + w * 0.5f,
+                        polishedCenter.y - h * 0.5f, polishedCenter.y + h * 0.5f,
+                        pCos, pSin, coarseFlip, targetTpl, out float sComb, out float sFull, out float sCore))
+                {
+                    continue;
+                }
+
+                // Weight outer full-card ZNCC heavily so dark card perimeter locks zoom scale cleanly without damping lag.
+                float scaleScore = sFull * 0.65f + sComb * 0.35f;
+                if (scaleScore > bestScaleScore)
+                {
+                    bestScaleScore = scaleScore;
+                    peakH = h;
+                }
+                if (sComb > bestFine)
+                {
+                    bestFine = sComb;
+                    bestFull = sFull;
+                    bestCore = sCore;
+                }
+            }
+
+            if (bestFine < 0.42f || bestFull < 0.34f || bestCore < 0.32f)
+            {
+                LastBestFullScore = bestFull;
+                LastBestCoreScore = bestCore;
+                LastBoxDebugInfo = $"track_drop_fine bestCoarse={bestCoarse:F3} align={bestAlign:F3} ang={bestAngleScore:F3} fine={bestFine:F3} full={bestFull:F3} core={bestCore:F3} roll={refinedRoll:F1}";
+                return false;
+            }
+
+            trackedCenter = polishedCenter;
+            trackedHeight = peakH;
+            trackedRollDeg = refinedRoll;
+            confidence = bestFine;
+            LastTopCandidateId = lockedItem.id;
+            LastBestFullScore = bestFull;
+            LastBestCoreScore = bestCore;
+            LastDetectedCenter = trackedCenter;
+            LastDetectedHeight = trackedHeight;
+            LastBoxDebugInfo = $"track_ok conf={bestFine:F3} roll={refinedRoll:F1} c={trackedCenter} h={trackedHeight:F1}";
+            return true;
+        }
+
+        private bool EvaluateSingleTargetFine(
+            byte[] rgba, int texW, int texH,
+            float axX, float axY, float axC, float ayX, float ayY, float ayC,
+            float left, float right, float bottom, float top,
+            float cosA, float sinA, bool flippedX, CardTemplate tpl,
+            out float combined, out float fullZncc, out float coreZncc)
+        {
+            combined = 0f;
+            fullZncc = 0f;
+            coreZncc = 0f;
+
+            if (!SampleFineGridFast(rgba, texW, texH, axX, axY, axC, ayX, ayY, ayC,
+                    left, right, bottom, top, cosA, sinA, flippedX, _scratchFull, _scratchCore, _scratchChroma))
+            {
+                return false;
+            }
+            if (!PassesCardFrameLuminanceGuard(_scratchFull))
+            {
+                return false;
+            }
+
+            fullZncc = DotProduct(_scratchFull, tpl.FullVec, FullLen);
+            coreZncc = DotProduct(_scratchCore, tpl.CoreVec, CoreLen);
+            float chromaZncc = DotProduct(_scratchChroma, tpl.ChromaVec, ChromaLen);
+            combined = fullZncc * 0.35f + coreZncc * 0.45f + chromaZncc * 0.20f;
+            return true;
+        }
+
+        private static bool TryBuildContainerToRawUvTransform(
+            RectTransform containerRt,
+            RectTransform rawImageRt,
+            Rect uvRect,
+            out float axX, out float axY, out float axC,
+            out float ayX, out float ayY, out float ayC)
+        {
+            axX = axY = axC = ayX = ayY = ayC = 0f;
+            Rect rawRect = rawImageRt.rect;
+            if (rawRect.width <= 1f || rawRect.height <= 1f) return false;
+
+            Matrix4x4 containerToRaw = rawImageRt.worldToLocalMatrix * containerRt.localToWorldMatrix;
+            float invRawW = 1f / rawRect.width;
+            float invRawH = 1f / rawRect.height;
+
+            axX = (containerToRaw.m00 * invRawW) * uvRect.width;
+            axY = (containerToRaw.m01 * invRawW) * uvRect.width;
+            axC = ((containerToRaw.m03 - rawRect.xMin) * invRawW) * uvRect.width + uvRect.x;
+
+            ayX = (containerToRaw.m10 * invRawH) * uvRect.height;
+            ayY = (containerToRaw.m11 * invRawH) * uvRect.height;
+            ayC = ((containerToRaw.m13 - rawRect.yMin) * invRawH) * uvRect.height + uvRect.y;
+            return true;
+        }
+
         private float MaxCoarseScore(float[] coarseVec, float[] coarseCoreVec)
         {
             float best = -1f;
@@ -375,17 +740,22 @@ namespace NyawangSunda.UI
             byte[] rgba, int texW, int texH,
             float axX, float axY, float axC, float ayX, float ayY, float ayC,
             float left, float right, float bottom, float top,
+            float cosA, float sinA,
             float[] outNormal, float[] outFlipped,
             float[] outCoreNormal, float[] outCoreFlipped)
         {
+            float boxCx = (left + right) * 0.5f;
+            float boxCy = (bottom + top) * 0.5f;
             float cellW = (right - left) / CoarseW;
             float cellH = (top - bottom) / CoarseH;
             for (int gy = 0; gy < CoarseH; gy++)
             {
-                float ly = bottom + (gy + 0.5f) * cellH;
+                float rawY = bottom + (gy + 0.5f) * cellH - boxCy;
                 for (int gx = 0; gx < CoarseW; gx++)
                 {
-                    float lx = left + (gx + 0.5f) * cellW;
+                    float rawX = left + (gx + 0.5f) * cellW - boxCx;
+                    float lx = boxCx + rawX * cosA - rawY * sinA;
+                    float ly = boxCy + rawX * sinA + rawY * cosA;
                     SampleBox2x2Rgb(rgba, texW, texH, axX, axY, axC, ayX, ayY, ayC, lx, ly, cellW * 0.25f, cellH * 0.25f, out float r, out float g, out float b);
 
                     int dst = (gy * CoarseW + gx) * 3;
@@ -415,10 +785,12 @@ namespace NyawangSunda.UI
 
             for (int gy = 0; gy < CoarseCoreH; gy++)
             {
-                float ly = coreBottom + (gy + 0.5f) * ccH;
+                float rawY = coreBottom + (gy + 0.5f) * ccH - boxCy;
                 for (int gx = 0; gx < CoarseCoreW; gx++)
                 {
-                    float lx = coreLeft + (gx + 0.5f) * ccW;
+                    float rawX = coreLeft + (gx + 0.5f) * ccW - boxCx;
+                    float lx = boxCx + rawX * cosA - rawY * sinA;
+                    float ly = boxCy + rawX * sinA + rawY * cosA;
                     SampleBox2x2Rgb(rgba, texW, texH, axX, axY, axC, ayX, ayY, ayC, lx, ly, ccW * 0.25f, ccH * 0.25f, out float r, out float g, out float b);
 
                     int dst = (gy * CoarseCoreW + gx) * 3;

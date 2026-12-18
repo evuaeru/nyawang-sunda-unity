@@ -346,6 +346,190 @@ namespace NyawangSunda.Tests.EditMode
             Assert.IsFalse(detector.TryMatchNormalizedBoxes(rgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out _, out _, out _), "Random noise must not match.");
         }
 
+        [Test]
+        public void CardMarkerDetector_ContinuousLocalTrackerChasesMovedScaledAndTiltedCard()
+        {
+            EditorSceneManager.OpenScene(MainScenePath, OpenSceneMode.Single);
+            Transform vp = GameObject.Find("PhoneViewport").transform;
+            Transform camScreen = vp.Find("Screen_CameraAR");
+            camScreen.gameObject.SetActive(true);
+            Transform rawCam = camScreen.Find("WebCamPreview");
+            rawCam.gameObject.SetActive(true);
+            RectTransform rawRt = rawCam.GetComponent<RectTransform>();
+            rawRt.anchorMin = Vector2.zero;
+            rawRt.anchorMax = Vector2.one;
+            rawRt.offsetMin = Vector2.zero;
+            rawRt.offsetMax = Vector2.zero;
+            rawRt.localEulerAngles = Vector3.zero;
+            Rect uvRect = new Rect(0f, 0f, 1f, 1f);
+            RectTransform camRt = camScreen.GetComponent<RectTransform>();
+            RectTransform reticleRt = camScreen.Find("Reticle_ScanFrame").GetComponent<RectTransform>();
+            Canvas.ForceUpdateCanvases();
+
+            List<CulturalItemData> items = new List<CulturalItemData>();
+            CulturalItemData bedogItem = null;
+            for (int i = 0; i < CulturalDatabase.Seeds.Length; i++)
+            {
+                CulturalDatabase.ItemSeed seed = CulturalDatabase.Seeds[i];
+                var item = new CulturalItemData
+                {
+                    id = seed.Id,
+                    title = seed.Title,
+                    markerTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(seed.MarkerAssetPath)
+                };
+                items.Add(item);
+                if (item.id == "bedog") bedogItem = item;
+            }
+            Assert.IsNotNull(bedogItem, "Bedog seed must exist.");
+
+            CardMarkerDetector detector = new CardMarkerDetector();
+            detector.BuildTemplates(items);
+
+            const int frameW = 240;
+            const int frameH = 520;
+            byte[] rgba = new byte[frameW * frameH * 4];
+            float camW = camRt.rect.width;
+            float camH = camRt.rect.height;
+
+            void RenderCardFrame(Vector2 cardCenterContainer, float cardHeightContainer, float rollDeg)
+            {
+                float cardWidthContainer = cardHeightContainer * (900f / 1260f);
+                float rad = rollDeg * Mathf.Deg2Rad;
+                float cosR = Mathf.Cos(rad);
+                float sinR = Mathf.Sin(rad);
+                Texture2D src = bedogItem.markerTexture;
+
+                for (int y = 0; y < frameH; y++)
+                {
+                    float py = ((y + 0.5f) / frameH - 0.5f) * camH;
+                    for (int x = 0; x < frameW; x++)
+                    {
+                        float px = ((x + 0.5f) / frameW - 0.5f) * camW;
+                        float dx = px - cardCenterContainer.x;
+                        float dy = py - cardCenterContainer.y;
+                        float localX = dx * cosR + dy * sinR;
+                        float localY = -dx * sinR + dy * cosR;
+                        float cu = localX / cardWidthContainer + 0.5f;
+                        float cv = localY / cardHeightContainer + 0.5f;
+
+                        int idx = (y * frameW + x) * 4;
+                        if (cu >= 0f && cu <= 1f && cv >= 0f && cv <= 1f)
+                        {
+                            Color col = src.GetPixelBilinear(cu, cv);
+                            rgba[idx] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.r * 255f), 0, 255);
+                            rgba[idx + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.g * 255f), 0, 255);
+                            rgba[idx + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.b * 255f), 0, 255);
+                        }
+                        else
+                        {
+                            byte bg = (byte)(36 + ((x * 5 + y * 9) & 15));
+                            rgba[idx] = bg;
+                            rgba[idx + 1] = bg;
+                            rgba[idx + 2] = (byte)(bg + 4);
+                        }
+                        rgba[idx + 3] = 255;
+                    }
+                }
+            }
+
+            // Frame 0: acquire card inside reticle.
+            Bounds retBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(camRt, reticleRt);
+            Vector2 startCenter = retBounds.center;
+            float startH = retBounds.size.y * 1.05f;
+            RenderCardFrame(startCenter, startH, 0f);
+
+            bool acquired = detector.TryMatchNormalizedBoxes(rgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out CulturalItemData acquiredItem, out _, out _);
+            Assert.IsTrue(acquired && acquiredItem.id == "bedog", "Initial acquisition inside reticle must lock Bedog.");
+
+            Vector2 trackedCenter = detector.LastDetectedCenter;
+            float trackedH = detector.LastDetectedHeight;
+            float trackedRoll = 0f;
+
+            // Move card well outside reticle (+72px X, +108px Y), zoom up to 1.32x, and tilt +12 deg over 6 frames.
+            Vector2 finalExpectedCenter = startCenter;
+            float finalExpectedH = startH;
+            const int steps = 6;
+            for (int step = 1; step <= steps; step++)
+            {
+                float t = step / (float)steps;
+                Vector2 expectedCenter = startCenter + new Vector2(72f * t, 108f * t);
+                float expectedH = startH * Mathf.Lerp(1.0f, 1.32f, t);
+                float expectedRoll = 12f * t;
+
+                RenderCardFrame(expectedCenter, expectedH, expectedRoll);
+                bool tracked = detector.TryTrackLockedCard(
+                    rgba, frameW, frameH, camRt, rawRt, uvRect,
+                    bedogItem, trackedCenter, trackedH, trackedRoll,
+                    out trackedCenter, out trackedH, out trackedRoll, out float conf);
+
+                Assert.IsTrue(tracked, $"Continuous tracker dropped lock at step {step} (pos={expectedCenter}, h={expectedH:F1}, roll={expectedRoll:F1}, conf={conf:F3}, dbg={detector.LastBoxDebugInfo}).");
+                finalExpectedCenter = expectedCenter;
+                finalExpectedH = expectedH;
+            }
+
+            float centerErr = Vector2.Distance(trackedCenter, finalExpectedCenter);
+            Assert.Less(centerErr, 18f, $"Expected continuous tracker to chase moved card outside reticle; error={centerErr:F1}px.");
+            Assert.Less(Mathf.Abs(trackedH - finalExpectedH), 28f, $"Expected zoom height ~{finalExpectedH:F1}, got {trackedH:F1}.");
+            Assert.Greater(trackedRoll, 5f, $"Expected positive CCW roll tracking (~+12 deg), got {trackedRoll:F1}.");
+            Assert.LessOrEqual(Mathf.Abs(trackedRoll - 12f), 6f, $"Roll tracking error too large: {trackedRoll:F1} deg.");
+
+            // Blank surface drops tracking lock cleanly.
+            for (int i = 0; i < rgba.Length; i += 4)
+            {
+                rgba[i] = 178; rgba[i + 1] = 174; rgba[i + 2] = 164; rgba[i + 3] = 255;
+            }
+            Assert.IsFalse(detector.TryTrackLockedCard(
+                rgba, frameW, frameH, camRt, rawRt, uvRect,
+                bedogItem, trackedCenter, trackedH, trackedRoll,
+                out _, out _, out _, out _), "Blank surface must drop active card lock.");
+        }
+
+        [Test]
+        public void ARResultStage_SummonRingAndCameraPresetsSwitchBetweenStudioAndLiveAR()
+        {
+            EditorSceneManager.OpenScene(MainScenePath, OpenSceneMode.Single);
+            GameObject stageRoot = GameObject.Find("ARPreviewStageRoot");
+            Assert.IsNotNull(stageRoot, "ARPreviewStageRoot must exist.");
+
+            Transform spinRoot = stageRoot.transform.Find("ModelSpinRoot");
+            Transform camTf = stageRoot.transform.Find("ARPreviewCamera");
+            Assert.IsNotNull(spinRoot, "ModelSpinRoot must exist.");
+            Assert.IsNotNull(camTf, "ARPreviewCamera must exist.");
+
+            GameObject pedestalBase = spinRoot.Find("PedestalBase")?.gameObject;
+            GameObject summonRing = spinRoot.Find("ARSummonRing")?.gameObject;
+            Assert.IsNotNull(pedestalBase, "PedestalBase must exist.");
+            Assert.IsNotNull(summonRing, "ARSummonRing must exist inside ModelSpinRoot.");
+            MeshFilter ringMf = summonRing.GetComponent<MeshFilter>();
+            Assert.IsNotNull(ringMf?.sharedMesh, "ARSummonRing must hold saved mesh asset.");
+            Assert.Greater(ringMf.sharedMesh.vertexCount, 100, "ARSummonRing mesh must contain hollow dual-ring geometry.");
+            Assert.IsFalse(summonRing.activeSelf, "ARSummonRing should start hidden when studio pedestal is active.");
+
+            ARResultController resultCtrl = FindDeepChild(GameObject.Find("PhoneViewport").transform, "Screen_ARResult")?.GetComponent<ARResultController>();
+            Assert.IsNotNull(resultCtrl, "ARResultController must exist on Screen_ARResult.");
+
+            CulturalDatabase.ItemSeed bedogSeed = CulturalDatabase.Seeds[1];
+            CulturalItemData bedog = new CulturalItemData
+            {
+                id = bedogSeed.Id,
+                category = bedogSeed.Category,
+                title = bedogSeed.Title,
+                modelPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(bedogSeed.ModelAssetPath),
+                detailTexture = !string.IsNullOrEmpty(bedogSeed.DetailTextureAssetPath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(bedogSeed.DetailTextureAssetPath) : null
+            };
+
+            resultCtrl.ShowLiveCardModel(bedog);
+            Assert.IsFalse(pedestalBase.activeSelf, "PedestalBase must hide in Live AR card summon mode.");
+            Assert.IsTrue(summonRing.activeSelf, "ARSummonRing must activate in Live AR card summon mode.");
+            Assert.AreEqual(21f, camTf.localEulerAngles.x, 0.25f, "Stage camera must tilt 21 deg downward onto card surface in Live AR mode.");
+            Assert.Greater(camTf.localPosition.y, 1.4f, "Stage camera Y must elevate in Live AR mode.");
+
+            resultCtrl.ShowItem(bedog, true);
+            Assert.IsTrue(pedestalBase.activeSelf, "PedestalBase must reappear in Studio preview mode.");
+            Assert.IsFalse(summonRing.activeSelf, "ARSummonRing must hide in Studio preview mode.");
+            Assert.AreEqual(8f, camTf.localEulerAngles.x, 0.25f, "Stage camera must restore 8 deg showcase angle in Studio mode.");
+        }
+
         private static int CountMissingScriptsRecursive(GameObject go)
         {
             int count = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(go);
