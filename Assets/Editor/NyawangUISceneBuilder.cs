@@ -10,6 +10,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
+using UnityEngine.TextCore.LowLevel;
 using UnityEngine.UI;
 using Image = UnityEngine.UI.Image;
 using Vuforia;
@@ -918,6 +919,14 @@ namespace NyawangSunda.Editor
             GameObject hintTxtGo = CreateText("HintStatusText", hintPill.transform, "Arahkan kamera ke kartu budaya", 10, FontStyles.Normal, new Color(1f, 1f, 1f, 0.90f), TextAlignmentOptions.Center);
             StretchFull(hintTxtGo.GetComponent<RectTransform>(), 12f, 12f, 2f, 2f);
 
+            // Figma Notif Bar 2 ("Arahkan Kamera ke Kartu Budaya") displayed once rear live camera is actively scanning
+            GameObject notifCamHint = CreateSpriteImage("NotifBar_CameraHint", root.transform, "00_Shared/Buttons/NotifBar_CameraHint.png", true);
+            RectTransform notifCamHintRt = notifCamHint.GetComponent<RectTransform>();
+            SetBottomCenterRect(notifCamHintRt, 0f, 114f, 144f, 40.4f);
+            notifCamHint.GetComponent<Image>().raycastTarget = false;
+            notifCamHint.AddComponent<NyawangIdleMotion>().Configure(NyawangIdleMotion.MotionKind.VerticalFloat, 2.0f, 1.8f);
+            notifCamHint.SetActive(false);
+
             // Back Button (16, 46, 31x31)
             Button btnBack = CreateSpriteButton("Btn_Back_Camera", root.transform, LoadSprite("00_Shared/Buttons/Btn_Back.png"), true);
             SetTopLeftRect(btnBack.GetComponent<RectTransform>(), 16f, 46f, 31f, 31f);
@@ -1038,6 +1047,7 @@ namespace NyawangSunda.Editor
             ctrl.ConfigureCameraSwitch(btnDemoDrawer);
             ctrl.ConfigureAdaptiveControls(viewportFitter, hintPillRt, btnOrientation, orientLabel, btnRotate90);
             ctrl.ConfigureMirrorControl(btnMirror, mirrorLabel);
+            ctrl.ConfigureCameraHintBanner(notifCamHintRt);
 
             return ctrl;
         }
@@ -2127,12 +2137,69 @@ namespace NyawangSunda.Editor
 
         private static TMP_FontAsset ResolveTmpFont()
         {
-            TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset");
-            if (font != null) return font;
-            TMP_Settings settings = Resources.Load<TMP_Settings>("TMP Settings");
-            if (settings != null && TMP_Settings.defaultFontAsset != null) return TMP_Settings.defaultFontAsset;
+            const string PrebakeChars =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 " +
+                ".,;:!?-_()/&+%@#'\"°•×—–…";
+
+            TMP_FontAsset interRegular = CreateOrLoadTmpFontAsset("Inter_24pt-Regular.ttf", "Inter_24pt-Regular SDF.asset", true, PrebakeChars);
+            TMP_FontAsset interMedium = CreateOrLoadTmpFontAsset("Inter_24pt-Medium.ttf", "Inter_24pt-Medium SDF.asset", false, PrebakeChars);
+            TMP_FontAsset interSemiBold = CreateOrLoadTmpFontAsset("Inter_24pt-SemiBold.ttf", "Inter_24pt-SemiBold SDF.asset", false, PrebakeChars);
+            TMP_FontAsset interBold = CreateOrLoadTmpFontAsset("Inter_24pt-Bold.ttf", "Inter_24pt-Bold SDF.asset", true, PrebakeChars);
+            TMP_FontAsset interItalic = CreateOrLoadTmpFontAsset("Inter_24pt-Italic.ttf", "Inter_24pt-Italic SDF.asset", false, PrebakeChars);
+            TMP_FontAsset interBoldItalic = CreateOrLoadTmpFontAsset("Inter_24pt-BoldItalic.ttf", "Inter_24pt-BoldItalic SDF.asset", false, PrebakeChars);
+            TMP_FontAsset imFellDisplay = CreateOrLoadTmpFontAsset("IMFellGreatPrimerSC-Regular.ttf", "IMFellGreatPrimerSC-Regular SDF.asset", true, PrebakeChars);
+
+            TMP_FontAsset libFallback = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset");
+
+            if (interRegular != null)
+            {
+                TMP_FontWeightPair[] weights = interRegular.fontWeightTable;
+                if (weights != null && weights.Length >= 8)
+                {
+                    weights[4] = new TMP_FontWeightPair { regularTypeface = interRegular, italicTypeface = interItalic };
+                    weights[5] = new TMP_FontWeightPair { regularTypeface = interMedium, italicTypeface = interItalic };
+                    weights[6] = new TMP_FontWeightPair { regularTypeface = interSemiBold, italicTypeface = interItalic };
+                    weights[7] = new TMP_FontWeightPair { regularTypeface = interBold, italicTypeface = interBoldItalic };
+                }
+
+                if (interRegular.fallbackFontAssetTable == null)
+                {
+                    interRegular.fallbackFontAssetTable = new List<TMP_FontAsset>();
+                }
+                if (imFellDisplay != null && !interRegular.fallbackFontAssetTable.Contains(imFellDisplay))
+                {
+                    interRegular.fallbackFontAssetTable.Add(imFellDisplay);
+                }
+                if (libFallback != null && !interRegular.fallbackFontAssetTable.Contains(libFallback))
+                {
+                    interRegular.fallbackFontAssetTable.Add(libFallback);
+                }
+
+                EditorUtility.SetDirty(interRegular);
+
+                TMP_Settings settings = AssetDatabase.LoadAssetAtPath<TMP_Settings>("Assets/TextMesh Pro/Resources/TMP Settings.asset")
+                    ?? Resources.Load<TMP_Settings>("TMP Settings");
+                if (settings != null)
+                {
+                    SerializedObject so = new SerializedObject(settings);
+                    SerializedProperty prop = so.FindProperty("m_defaultFontAsset");
+                    if (prop != null && prop.objectReferenceValue != interRegular)
+                    {
+                        prop.objectReferenceValue = interRegular;
+                        so.ApplyModifiedPropertiesWithoutUndo();
+                        EditorUtility.SetDirty(settings);
+                    }
+                }
+
+                AssetDatabase.SaveAssets();
+                return interRegular;
+            }
+
+            if (libFallback != null) return libFallback;
+            TMP_Settings fallbackSettings = Resources.Load<TMP_Settings>("TMP Settings");
+            if (fallbackSettings != null && TMP_Settings.defaultFontAsset != null) return TMP_Settings.defaultFontAsset;
             string fallbackPath = FontsDir + "/FallbackRuntimeSDF.asset";
-            font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(fallbackPath);
+            TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(fallbackPath);
             if (font != null) return font;
             Font legacyFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (legacyFont != null)
@@ -2142,6 +2209,82 @@ namespace NyawangSunda.Editor
                 return generated;
             }
             return null;
+        }
+
+        private static TMP_FontAsset CreateOrLoadTmpFontAsset(string ttfFileName, string sdfAssetFileName, bool prebakeChars, string sampleChars)
+        {
+            string ttfPath = FontsDir + "/" + ttfFileName;
+            string assetPath = FontsDir + "/" + sdfAssetFileName;
+            Font sourceFont = AssetDatabase.LoadAssetAtPath<Font>(ttfPath);
+            if (sourceFont == null)
+            {
+                return AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(assetPath);
+            }
+
+            TMP_FontAsset existing = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(assetPath);
+            if (existing != null &&
+                existing.sourceFontFile == sourceFont &&
+                existing.atlasTextures != null &&
+                existing.atlasTextures.Length > 0 &&
+                existing.atlasTextures[0] != null &&
+                existing.material != null)
+            {
+                if (prebakeChars)
+                {
+                    existing.TryAddCharacters(sampleChars, out _);
+                    EditorUtility.SetDirty(existing);
+                }
+                return existing;
+            }
+
+            if (existing != null)
+            {
+                AssetDatabase.DeleteAsset(assetPath);
+            }
+
+            TMP_FontAsset fa = TMP_FontAsset.CreateFontAsset(
+                sourceFont,
+                72,
+                7,
+                GlyphRenderMode.SDFAA,
+                1024,
+                1024,
+                AtlasPopulationMode.Dynamic,
+                true);
+            if (fa == null)
+            {
+                return null;
+            }
+
+            string assetBaseName = Path.GetFileNameWithoutExtension(sdfAssetFileName);
+            fa.name = assetBaseName;
+            if (fa.atlasTextures != null && fa.atlasTextures.Length > 0 && fa.atlasTextures[0] != null)
+            {
+                fa.atlasTextures[0].name = assetBaseName + " Atlas";
+            }
+            if (fa.material != null)
+            {
+                fa.material.name = assetBaseName + " Material";
+            }
+
+            AssetDatabase.CreateAsset(fa, assetPath);
+            if (fa.atlasTextures != null && fa.atlasTextures.Length > 0 && fa.atlasTextures[0] != null)
+            {
+                AssetDatabase.AddObjectToAsset(fa.atlasTextures[0], fa);
+            }
+            if (fa.material != null)
+            {
+                AssetDatabase.AddObjectToAsset(fa.material, fa);
+            }
+
+            if (prebakeChars)
+            {
+                fa.TryAddCharacters(sampleChars, out _);
+            }
+
+            EditorUtility.SetDirty(fa);
+            AssetDatabase.SaveAssets();
+            return fa;
         }
 
         private static Sprite TryLoadBuiltinUISprite()

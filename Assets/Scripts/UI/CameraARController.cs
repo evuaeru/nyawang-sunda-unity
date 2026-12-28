@@ -24,6 +24,7 @@ namespace NyawangSunda.UI
         [SerializeField] private Image shutterFlashImage;
         [SerializeField] private TMP_Text hintStatusText;
         [SerializeField] private RectTransform hintPillRect;
+        [SerializeField] private RectTransform notifBarCameraHintRect;
         [SerializeField] private VuforiaARBridge vuforiaBridge;
         [SerializeField] private ResponsiveViewportFitter viewportFitter;
 
@@ -164,6 +165,11 @@ namespace NyawangSunda.UI
         {
             mirrorToggleButton = mirrorBtn;
             mirrorToggleLabel = mirrorLbl;
+        }
+
+        public void ConfigureCameraHintBanner(RectTransform notifBannerRt)
+        {
+            notifBarCameraHintRect = notifBannerRt;
         }
 
         public void ConfigureLiveAROverlay(
@@ -485,7 +491,7 @@ namespace NyawangSunda.UI
             if (liveCardActionBar != null) liveCardActionBar.SetActive(true);
             if (liveCardTitleLabel != null) liveCardTitleLabel.text = $"{item.title} • 3D AR";
             if (reticleImage != null) reticleImage.color = new Color(0.24f, 0.85f, 0.48f, isSame ? 0.18f : 0.65f);
-            if (hintStatusText != null) hintStatusText.text = $"3D {item.title} di atas kartu • Geser objek untuk putar";
+            SetHintStatus($"3D {item.title} di atas kartu • Geser objek untuk putar", false);
         }
 
         public void ClearLiveAROverlay()
@@ -663,7 +669,7 @@ namespace NyawangSunda.UI
                 else if (_activeLiveItem == null)
                 {
                     reticleImage.color = new Color32(0xFF, 0xE1, 0x69, 0xFF);
-                    if (hintStatusText != null) hintStatusText.text = $"Mengunci kartu {match.title}...";
+                    SetHintStatus($"Mengunci kartu {match.title}...", false);
                 }
             }
             else if ((now - _lastMatchCandidateTime) > 0.55f && _pendingMatchHits > 0)
@@ -801,8 +807,8 @@ namespace NyawangSunda.UI
             _vuforiaFailedFlag = false;
             if (screenBackgroundImage != null) screenBackgroundImage.color = Color.clear;
             if (cameraRawImage != null) cameraRawImage.gameObject.SetActive(false);
-            if (fallbackBackdrop != null) fallbackBackdrop.SetActive(false);
-            if (hintStatusText != null) hintStatusText.text = "Arahkan kotak bidik ke kartu fisik budaya";
+            if (fallbackBackdrop != null) fallbackBackdrop.gameObject.SetActive(false);
+            SetHintStatus("Arahkan kotak bidik ke kartu fisik budaya", true);
         }
 
         private void HandleVuforiaFailed(string reason)
@@ -1414,6 +1420,15 @@ namespace NyawangSunda.UI
                 hintPillRect.sizeDelta = isLandscape ? new Vector2(280f, 28f) : new Vector2(284f, 30f);
             }
 
+            if (notifBarCameraHintRect != null)
+            {
+                notifBarCameraHintRect.anchorMin = new Vector2(0.5f, 0f);
+                notifBarCameraHintRect.anchorMax = new Vector2(0.5f, 0f);
+                notifBarCameraHintRect.pivot = new Vector2(0.5f, 0f);
+                notifBarCameraHintRect.anchoredPosition = isLandscape ? new Vector2(0f, 14f) : new Vector2(0f, 114f);
+                notifBarCameraHintRect.sizeDelta = isLandscape ? new Vector2(132f, 37f) : new Vector2(144f, 40.4f);
+            }
+
             if (liveCardActionBar != null)
             {
                 RectTransform barRt = liveCardActionBar.GetComponent<RectTransform>();
@@ -1446,27 +1461,57 @@ namespace NyawangSunda.UI
             }
         }
 
+        private void SetHintStatus(string message, bool allowGraphicalBanner)
+        {
+            if (hintStatusText != null && !string.IsNullOrEmpty(message))
+            {
+                hintStatusText.text = message;
+            }
+
+            bool showGraphic = allowGraphicalBanner && notifBarCameraHintRect != null && !_isScanning && _activeLiveItem == null;
+            if (notifBarCameraHintRect != null)
+            {
+                notifBarCameraHintRect.gameObject.SetActive(showGraphic);
+            }
+            if (hintPillRect != null)
+            {
+                hintPillRect.gameObject.SetActive(!showGraphic);
+            }
+        }
+
         private void RefreshActiveCameraStatusHint()
         {
             if (hintStatusText == null) return;
+            if (_usingVuforia)
+            {
+                SetHintStatus("Arahkan kotak bidik ke kartu fisik budaya", true);
+                return;
+            }
             if (_usingNativeDirectShow && _nativeCamera != null)
             {
                 if (_nativeCamera.IsLikelyStandby)
                 {
-                    hintStatusText.text = "Kamera virtual siap. Aktifkan di HP atau Pilih Kartu";
+                    SetHintStatus("Kamera virtual siap. Aktifkan di HP atau Pilih Kartu", false);
+                }
+                else if (_preferFrontCamera)
+                {
+                    SetHintStatus("Kamera depan aktif. Arahkan kartu ke bingkai", false);
                 }
                 else
                 {
-                    hintStatusText.text = _preferFrontCamera
-                        ? "Kamera depan aktif. Arahkan kartu ke bingkai"
-                        : "Arahkan kotak bidik ke kartu fisik budaya";
+                    SetHintStatus("Arahkan kotak bidik ke kartu fisik budaya", _receivedValidFrame);
                 }
                 return;
             }
 
-            hintStatusText.text = _preferFrontCamera
-                ? "Kamera depan aktif. Arahkan kartu ke bingkai"
-                : "Arahkan kotak bidik ke kartu fisik budaya";
+            if (_preferFrontCamera)
+            {
+                SetHintStatus("Kamera depan aktif. Arahkan kartu ke bingkai", false);
+            }
+            else
+            {
+                SetHintStatus("Arahkan kotak bidik ke kartu fisik budaya", _receivedValidFrame);
+            }
         }
 
         private void RevealWebcamPreview()
@@ -1571,7 +1616,7 @@ namespace NyawangSunda.UI
                 cameraRawImage.gameObject.SetActive(false);
             }
             if (fallbackBackdrop != null) fallbackBackdrop.SetActive(true);
-            if (hintStatusText != null) hintStatusText.text = statusMessage;
+            SetHintStatus(statusMessage, false);
         }
 
         private void StopWebcam()
@@ -1664,12 +1709,9 @@ namespace NyawangSunda.UI
 
             // Single camera exposed to OS (e.g. vivo Virtual Camera on PC does not expose front/rear lens switching via DirectShow).
             // Never fake a camera switch by mirroring the rear camera preview!
-            if (hintStatusText != null)
-            {
-                hintStatusText.text = !string.IsNullOrEmpty(_verifiedWebcamDevice) && IsVirtualDeviceName(_verifiedWebcamDevice)
-                    ? "Hanya 1 kamera virtual di PC. Ganti depan/belakang lewat HP"
-                    : "Perangkat ini hanya memiliki 1 kamera";
-            }
+            SetHintStatus(!string.IsNullOrEmpty(_verifiedWebcamDevice) && IsVirtualDeviceName(_verifiedWebcamDevice)
+                ? "Hanya 1 kamera virtual di PC. Ganti depan/belakang lewat HP"
+                : "Perangkat ini hanya memiliki 1 kamera", false);
         }
 
         private string GetNativeName(int devIdx)

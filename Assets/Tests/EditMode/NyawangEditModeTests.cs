@@ -80,6 +80,29 @@ namespace NyawangSunda.Tests.EditMode
         }
 
         [Test]
+        public void FigmaFontsAndCameraHintBannerAreInstalledAndWired()
+        {
+            TMP_FontAsset interRegular = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/UI/Fonts/Inter_24pt-Regular SDF.asset");
+            TMP_FontAsset interBold = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/UI/Fonts/Inter_24pt-Bold SDF.asset");
+            TMP_FontAsset imFellDisplay = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/UI/Fonts/IMFellGreatPrimerSC-Regular SDF.asset");
+
+            Assert.IsNotNull(interRegular, "Inter_24pt-Regular SDF.asset must be generated in Assets/UI/Fonts.");
+            Assert.IsNotNull(interBold, "Inter_24pt-Bold SDF.asset must be generated in Assets/UI/Fonts.");
+            Assert.IsNotNull(imFellDisplay, "IMFellGreatPrimerSC-Regular SDF.asset must be generated in Assets/UI/Fonts.");
+            Assert.AreSame(interBold, interRegular.fontWeightTable[7].regularTypeface, "Inter Bold weight must be wired cleanly on Inter Regular SDF.");
+
+            EditorSceneManager.OpenScene(MainScenePath, OpenSceneMode.Single);
+            Transform vp = GameObject.Find("PhoneViewport").transform;
+            TMP_Text heroTitle = FindDeepChild(vp, "HeroTitle")?.GetComponent<TMP_Text>();
+            Assert.IsNotNull(heroTitle);
+            Assert.AreSame(interRegular, heroTitle.font, "UI texts must render with Inter TMP Font Asset rather than LiberationSans fallback.");
+
+            Image camHintBanner = FindDeepChild(vp, "NotifBar_CameraHint")?.GetComponent<Image>();
+            Assert.IsNotNull(camHintBanner, "NotifBar_CameraHint must exist in Screen_CameraAR.");
+            Assert.IsNotNull(camHintBanner.sprite, "NotifBar_CameraHint sprite from Figma must be assigned.");
+        }
+
+        [Test]
         public void MainAppSceneHasValidPhoneViewportARCameraAndZeroMissingScripts()
         {
             Assert.Greater(EditorBuildSettings.scenes.Length, 0, "EditorBuildSettings must contain MainApp scene.");
