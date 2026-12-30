@@ -2323,6 +2323,10 @@ namespace NyawangSunda.UI
             int cropH = Mathf.Max(1, yMax - yMin);
 
             Texture2D tex = new Texture2D(cropW, cropH, TextureFormat.RGB24, false);
+            if (Application.isBatchMode)
+            {
+                return tex;
+            }
             try
             {
                 tex.ReadPixels(new Rect(xMin, yMin, cropW, cropH), 0, 0);

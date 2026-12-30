@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using UnityEditor;
+using UnityEditor.Android;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
@@ -95,9 +96,45 @@ namespace NyawangSunda.Editor
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
 
+            ConfigureAndroidAppIcons();
+
             EditorUserBuildSettings.androidBuildSystem = AndroidBuildSystem.Gradle;
             EditorUserBuildSettings.buildAppBundle = false;
             AssetDatabase.SaveAssets();
+        }
+
+        private static void ConfigureAndroidAppIcons()
+        {
+            Texture2D legacyIcon = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/UI/AppIcon/Nyawang_AppIcon.png");
+            Texture2D adaptiveBg = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/UI/AppIcon/Nyawang_AppIcon_AdaptiveBg.png");
+            Texture2D adaptiveFg = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/UI/AppIcon/Nyawang_AppIcon_AdaptiveFg.png");
+
+            if (legacyIcon != null)
+            {
+                PlatformIcon[] legacySlots = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Legacy);
+                for (int i = 0; i < legacySlots.Length; i++)
+                {
+                    legacySlots[i].SetTextures(legacyIcon);
+                }
+                PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Legacy, legacySlots);
+
+                PlatformIcon[] roundSlots = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Round);
+                for (int i = 0; i < roundSlots.Length; i++)
+                {
+                    roundSlots[i].SetTextures(legacyIcon);
+                }
+                PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Round, roundSlots);
+            }
+
+            if (adaptiveBg != null && adaptiveFg != null)
+            {
+                PlatformIcon[] adaptiveSlots = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Adaptive);
+                for (int i = 0; i < adaptiveSlots.Length; i++)
+                {
+                    adaptiveSlots[i].SetTextures(adaptiveBg, adaptiveFg);
+                }
+                PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Adaptive, adaptiveSlots);
+            }
         }
 
         private static string ResolveOutputPathFromArgs()

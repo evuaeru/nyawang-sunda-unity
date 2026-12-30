@@ -62,6 +62,7 @@ namespace NyawangSunda.Editor
             ForceReimportShapeSprites();
             ForceReimportReplacementAssets();
             VirDesModelAutoImporter.SetupMaterialsAndRemapAll();
+            EnsureHeroKujangRenderSprite();
             EnsureVuforiaConfiguration();
 
             _fontRegular = ResolveTmpFont();
@@ -444,39 +445,43 @@ namespace NyawangSunda.Editor
             heroRt.anchoredPosition = Vector2.zero;
             heroRt.sizeDelta = new Vector2(0f, 278f);
 
-            GameObject heroTitle = CreateText("HeroTitle", heroGo.transform, "Wilujeng Sumping", 24, FontStyles.Bold, DeepMaroon, TextAlignmentOptions.Left);
-            SetTopLeftRect(heroTitle.GetComponent<RectTransform>(), 19f, 58f, 236f, 32f);
+            GameObject heroKujang = CreateSpriteImage("Hero_Kujang_Visual", heroGo.transform, "02_Home/Banner/Hero_Kujang_Visual.png", true);
+            heroKujang.GetComponent<Image>().raycastTarget = false;
+            SetTopRightRect(heroKujang.GetComponent<RectTransform>(), 8f, 62f, 150f, 202f);
 
-            Button tutorialBtn = CreateShapeButton("Btn_Tutorial", heroGo.transform, ShapeRounded8, "Tutorial", 10, DeepMaroon, new Color(1f, 1f, 1f, 0.72f));
-            SetTopRightRect(tutorialBtn.GetComponent<RectTransform>(), 17f, 61f, 72f, 23f);
+            GameObject heroTitle = CreateText("HeroTitle", heroGo.transform, "Wilujeng Sumping", 24, FontStyles.Bold, DeepMaroon, TextAlignmentOptions.Left);
+            SetTopLeftRect(heroTitle.GetComponent<RectTransform>(), 19f, 52f, 232f, 32f);
+
+            Button tutorialBtn = CreateShapeButton("Btn_Tutorial", heroGo.transform, ShapeRounded8, "Tutorial", 10, DeepMaroon, new Color(1f, 1f, 1f, 0.78f));
+            SetTopRightRect(tutorialBtn.GetComponent<RectTransform>(), 17f, 30f, 72f, 22f);
 
             GameObject heroLead = CreateText("HeroLead", heroGo.transform, "Discover Sundanese culture through AR cards", 17, FontStyles.Bold, Color.black, TextAlignmentOptions.TopLeft);
             heroLead.GetComponent<TMP_Text>().textWrappingMode = TextWrappingModes.Normal;
-            SetTopLeftRect(heroLead.GetComponent<RectTransform>(), 17f, 97f, 336f, 44f);
+            SetTopLeftRect(heroLead.GetComponent<RectTransform>(), 19f, 88f, 236f, 44f);
 
             GameObject heroSub = CreateText(
                 "HeroSubtitle",
                 heroGo.transform,
-                "Dekatkan kamera ke kartu budaya fisik untuk melihat pusaka Kujang, motif Batik & arsitektur Rumah Adat dalam proyek 3D interaktif",
-                12,
+                "Scan kartu budaya fisik untuk melihat pusaka Kujang, motif Batik & arsitektur Rumah Adat dalam proyek 3D interaktif",
+                11.5f,
                 FontStyles.Normal,
                 new Color32(0x0F, 0x0F, 0x0F, 0xFF),
                 TextAlignmentOptions.TopLeft);
             heroSub.GetComponent<TMP_Text>().textWrappingMode = TextWrappingModes.Normal;
-            SetTopLeftRect(heroSub.GetComponent<RectTransform>(), 17f, 141f, 352f, 48f);
+            SetTopLeftRect(heroSub.GetComponent<RectTransform>(), 19f, 136f, 224f, 56f);
 
-            GameObject pill1 = CreateShapePanel("Pill_Koleksi", heroGo.transform, ShapeRounded8, new Color(1f, 1f, 1f, 0.70f));
-            SetTopLeftRect(pill1.GetComponent<RectTransform>(), 19f, 198f, 126f, 23f);
+            GameObject pill1 = CreateShapePanel("Pill_Koleksi", heroGo.transform, ShapeRounded8, new Color(1f, 1f, 1f, 0.74f));
+            SetTopLeftRect(pill1.GetComponent<RectTransform>(), 19f, 200f, 126f, 23f);
             GameObject pill1Txt = CreateText("Text", pill1.transform, "12 Koleksi Budaya", 11, FontStyles.Bold, DeepMaroon, TextAlignmentOptions.Center);
             StretchFull(pill1Txt.GetComponent<RectTransform>());
 
-            GameObject pill2 = CreateShapePanel("Pill_3D", heroGo.transform, ShapeRounded8, new Color(1f, 1f, 1f, 0.70f));
-            SetTopLeftRect(pill2.GetComponent<RectTransform>(), 19f, 228f, 88f, 23f);
+            GameObject pill2 = CreateShapePanel("Pill_3D", heroGo.transform, ShapeRounded8, new Color(1f, 1f, 1f, 0.74f));
+            SetTopLeftRect(pill2.GetComponent<RectTransform>(), 19f, 229f, 88f, 23f);
             GameObject pill2Txt = CreateText("Text", pill2.transform, "3D Realtime", 11, FontStyles.Bold, DeepMaroon, TextAlignmentOptions.Center);
             StretchFull(pill2Txt.GetComponent<RectTransform>());
 
-            GameObject pill3 = CreateShapePanel("Pill_AR", heroGo.transform, ShapeRounded8, new Color(1f, 1f, 1f, 0.70f));
-            SetTopLeftRect(pill3.GetComponent<RectTransform>(), 114f, 228f, 74f, 23f);
+            GameObject pill3 = CreateShapePanel("Pill_AR", heroGo.transform, ShapeRounded8, new Color(1f, 1f, 1f, 0.74f));
+            SetTopLeftRect(pill3.GetComponent<RectTransform>(), 114f, 229f, 74f, 23f);
             GameObject pill3Txt = CreateText("Text", pill3.transform, "AR Card", 11, FontStyles.Bold, DeepMaroon, TextAlignmentOptions.Center);
             StretchFull(pill3Txt.GetComponent<RectTransform>());
 
@@ -2064,6 +2069,86 @@ namespace NyawangSunda.Editor
             for (int i = 0; i < dirs.Length; i++)
             {
                 if (!Directory.Exists(dirs[i])) Directory.CreateDirectory(dirs[i]);
+            }
+        }
+
+        private static void EnsureHeroKujangRenderSprite()
+        {
+            const string outputPath = SpriteRoot + "02_Home/Banner/Hero_Kujang_Visual.png";
+            GameObject kujangFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/VirDes_3D/Senjata/Kujang_Attack_Sequence.fbx");
+            if (kujangFbx == null) return;
+
+            GameObject stageRoot = new GameObject("TmpHeroKujangRenderStage");
+            stageRoot.transform.position = new Vector3(0f, 9200f, 0f);
+
+            const int w = 512;
+            const int h = 688;
+            RenderTexture rt = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.ARGB32);
+            rt.antiAliasing = 4;
+            RenderTexture prevActive = RenderTexture.active;
+
+            try
+            {
+                GameObject model = ModelStageUtility.SpawnNormalizedModel(
+                    kujangFbx,
+                    stageRoot.transform,
+                    "KujangHero",
+                    1.0f,
+                    -0.5f,
+                    new Vector3(4f, -14f, -14f));
+                if (model != null)
+                {
+                    model.transform.localPosition = Vector3.zero;
+                }
+
+                GameObject keyGo = new GameObject("KeyLight");
+                keyGo.transform.SetParent(stageRoot.transform, false);
+                keyGo.transform.rotation = Quaternion.Euler(26f, -38f, 0f);
+                Light key = keyGo.AddComponent<Light>();
+                key.type = LightType.Directional;
+                key.intensity = 1.25f;
+                key.color = new Color(1f, 0.98f, 0.95f);
+
+                GameObject rimGo = new GameObject("RimLight");
+                rimGo.transform.SetParent(stageRoot.transform, false);
+                rimGo.transform.rotation = Quaternion.Euler(-15f, 148f, 0f);
+                Light rim = rimGo.AddComponent<Light>();
+                rim.type = LightType.Directional;
+                rim.intensity = 0.65f;
+                rim.color = new Color(0.84f, 0.91f, 1f);
+
+                GameObject camGo = new GameObject("RenderCam");
+                camGo.transform.SetParent(stageRoot.transform, false);
+                camGo.transform.localPosition = new Vector3(0f, 0.02f, -2.05f);
+                camGo.transform.localRotation = Quaternion.identity;
+                Camera cam = camGo.AddComponent<Camera>();
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+                cam.fieldOfView = 32f;
+                cam.nearClipPlane = 0.1f;
+                cam.farClipPlane = 20f;
+                cam.targetTexture = rt;
+                cam.Render();
+
+                RenderTexture.active = rt;
+                Texture2D shot = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                shot.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                shot.Apply(false, false);
+                byte[] png = shot.EncodeToPNG();
+                UnityEngine.Object.DestroyImmediate(shot);
+
+                string fullOut = Path.GetFullPath(outputPath);
+                string dir = Path.GetDirectoryName(fullOut);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllBytes(fullOut, png);
+                AssetDatabase.ImportAsset(outputPath, ImportAssetOptions.ForceUpdate);
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            }
+            finally
+            {
+                RenderTexture.active = prevActive;
+                RenderTexture.ReleaseTemporary(rt);
+                UnityEngine.Object.DestroyImmediate(stageRoot);
             }
         }
 

@@ -10,12 +10,29 @@ namespace NyawangSunda.Editor
     public sealed class UISpriteAutoImporter : AssetPostprocessor
     {
         private const string TargetPrefix = "Assets/UI/Sprites/";
+        private const string AppIconPrefix = "Assets/UI/AppIcon/";
         private const string ShapesPrefix = "Assets/UI/Sprites/00_Shared/Shapes/Shape_";
         private const string LoadingPrefix = "Assets/UI/Sprites/00_Shared/Loading/";
 
         private void OnPreprocessTexture()
         {
             string normalizedPath = assetPath.Replace('\\', '/');
+            if (normalizedPath.StartsWith(AppIconPrefix))
+            {
+                if (assetImporter is TextureImporter iconImporter)
+                {
+                    iconImporter.textureType = TextureImporterType.Default;
+                    iconImporter.mipmapEnabled = false;
+                    iconImporter.alphaIsTransparency = true;
+                    iconImporter.sRGBTexture = true;
+                    iconImporter.filterMode = FilterMode.Bilinear;
+                    iconImporter.maxTextureSize = 1024;
+                    iconImporter.npotScale = TextureImporterNPOTScale.None;
+                    iconImporter.textureCompression = TextureImporterCompression.Uncompressed;
+                }
+                return;
+            }
+
             if (!normalizedPath.StartsWith(TargetPrefix))
             {
                 return;

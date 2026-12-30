@@ -111,6 +111,16 @@ namespace NyawangSunda.Tests.EditMode
             Assert.IsNotNull(creditRight, "Credit_Ornamen_Right must exist in Credit_BannerCard.");
             Assert.AreEqual(0f, creditLeft.anchorMin.x, 0.001f);
             Assert.AreEqual(1f, creditRight.anchorMax.x, 0.001f);
+
+            Image heroKujang = FindDeepChild(vp, "Hero_Kujang_Visual")?.GetComponent<Image>();
+            Assert.IsNotNull(heroKujang, "Hero_Kujang_Visual must exist inside Home HeroBanner.");
+            Assert.IsNotNull(heroKujang.sprite, "Hero_Kujang_Visual sprite must be rendered and wired.");
+            RectTransform heroSubRt = FindDeepChild(vp, "HeroSubtitle")?.GetComponent<RectTransform>();
+            Assert.IsNotNull(heroSubRt);
+            Assert.LessOrEqual(heroSubRt.anchoredPosition.x + heroSubRt.sizeDelta.x, 250f, "HeroSubtitle must not overlap right-side Kujang illustration.");
+            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/UI/AppIcon/Nyawang_AppIcon.png"));
+            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/UI/AppIcon/Nyawang_AppIcon_AdaptiveBg.png"));
+            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/UI/AppIcon/Nyawang_AppIcon_AdaptiveFg.png"));
         }
 
         [Test]
