@@ -581,6 +581,25 @@ namespace NyawangSunda.Tests.PlayMode
                     }
                 }
 
+                // 4b. Catalog scroll position & active tab persistence when returning from ARResult
+                uiManager.NavigateTo(AppScreen.Catalog, false);
+                yield return null;
+                ScrollRect catalogScroll = FindRequired<ScrollRect>(catalog.transform, "CatalogGridScroll");
+                FindRequired<Button>(catalog.transform, "Tab_Rumah").onClick.Invoke();
+                yield return new WaitForSecondsRealtime(0.45f);
+                Assert.AreEqual(CulturalCategory.RumahAdat, catalog.ActiveCategory, "Tab_Rumah must activate RumahAdat.");
+                Assert.LessOrEqual(catalogScroll.verticalNormalizedPosition, 0.12f, "Catalog scroll must settle at RumahAdat near bottom.");
+
+                FindRequired<Button>(catalog.transform, "CatalogCard_9").onClick.Invoke();
+                yield return new WaitForSecondsRealtime(0.4f);
+                Assert.AreEqual(AppScreen.ARResult, uiManager.CurrentScreen, "Clicking CatalogCard_9 must open ARResult.");
+
+                FindRequired<Button>(arTr, "Btn_Back_Result").onClick.Invoke();
+                yield return new WaitForSecondsRealtime(0.45f);
+                Assert.AreEqual(AppScreen.Catalog, uiManager.CurrentScreen, "Back button from ARResult must return to Catalog.");
+                Assert.AreEqual(CulturalCategory.RumahAdat, catalog.ActiveCategory, "Returning from ARResult must keep RumahAdat tab active.");
+                Assert.LessOrEqual(catalogScroll.verticalNormalizedPosition, 0.15f, "Returning from ARResult must preserve scroll position instead of resetting to top.");
+
                 // 5. Rapid navigation stress check
                 uiManager.NavigateTo(AppScreen.Catalog, true);
                 uiManager.NavigateTo(AppScreen.Credit, true);

@@ -69,6 +69,10 @@ namespace NyawangSunda.UI
         private Coroutine _toastCo;
         private Coroutine _scrollCo;
         private Coroutine _entranceCo;
+        private Coroutine _restoreScrollCo;
+        private bool _hasScrollState;
+        private float _savedScrollPosition = 1f;
+        private bool _isRestoringScroll;
 
         public CulturalCategory ActiveCategory => _activeCategory;
 
@@ -126,23 +130,59 @@ namespace NyawangSunda.UI
         private void OnEnable()
         {
             if (lockedToastRoot != null) lockedToastRoot.SetActive(false);
-            _activeCategory = CulturalCategory.Senjata;
+            if (!_hasScrollState)
+            {
+                _hasScrollState = true;
+                _activeCategory = CulturalCategory.Senjata;
+                _savedScrollPosition = 1f;
+            }
             UpdateTabVisuals();
             if (scrollRect != null)
             {
-                if (scrollRect.content != null) LayoutRebuilder.ForceRebuildLayoutImmediate(scrollRect.content);
-                scrollRect.verticalNormalizedPosition = 1f;
+                _isRestoringScroll = true;
+                scrollRect.StopMovement();
+                if (scrollRect.content != null)
+                {
+                    Canvas.ForceUpdateCanvases();
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(scrollRect.content);
+                }
+                scrollRect.verticalNormalizedPosition = _savedScrollPosition;
+                if (_restoreScrollCo != null) StopCoroutine(_restoreScrollCo);
+                _restoreScrollCo = StartCoroutine(RestoreScrollAfterLayout());
             }
-            if (_entranceCo != null) StopCoroutine(_entranceCo);
-            _entranceCo = StartCoroutine(PlayCardsEntrance());
+            if (_savedScrollPosition > 0.85f)
+            {
+                if (_entranceCo != null) StopCoroutine(_entranceCo);
+                _entranceCo = StartCoroutine(PlayCardsEntrance());
+            }
+        }
+
+        private IEnumerator RestoreScrollAfterLayout()
+        {
+            yield return null;
+            if (scrollRect != null)
+            {
+                if (scrollRect.content != null)
+                {
+                    Canvas.ForceUpdateCanvases();
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(scrollRect.content);
+                }
+                scrollRect.StopMovement();
+                scrollRect.verticalNormalizedPosition = _savedScrollPosition;
+            }
+            _isRestoringScroll = false;
+            _restoreScrollCo = null;
         }
 
         private void OnDisable()
         {
+            SaveCurrentScrollPosition();
             StopAllCoroutines();
             _toastCo = null;
             _scrollCo = null;
             _entranceCo = null;
+            _restoreScrollCo = null;
+            _isRestoringScroll = false;
             if (lockedToastRoot != null) lockedToastRoot.SetActive(false);
             if (cardSlots != null)
             {
@@ -153,6 +193,19 @@ namespace NyawangSunda.UI
                     if (cg != null) cg.alpha = 1f;
                     cardSlots[i].transform.localScale = Vector3.one;
                 }
+            }
+        }
+
+        private void SaveCurrentScrollPosition()
+        {
+            if (_isRestoringScroll || _scrollCo != null || scrollRect == null || scrollRect.content == null || scrollRect.viewport == null)
+            {
+                return;
+            }
+            if (scrollRect.content.rect.height > scrollRect.viewport.rect.height + 1f)
+            {
+                _savedScrollPosition = Mathf.Clamp01(scrollRect.verticalNormalizedPosition);
+                scrollRect.StopMovement();
             }
         }
 
@@ -171,6 +224,13 @@ namespace NyawangSunda.UI
 
         public void SelectCategory(CulturalCategory category, bool smoothScroll)
         {
+            if (_restoreScrollCo != null)
+            {
+                StopCoroutine(_restoreScrollCo);
+                _restoreScrollCo = null;
+            }
+            _isRestoringScroll = false;
+            _hasScrollState = true;
             _activeCategory = category;
             UpdateTabVisuals();
 
@@ -183,6 +243,7 @@ namespace NyawangSunda.UI
                     CulturalCategory.RumahAdat => 0f,
                     _ => 1f
                 };
+                _savedScrollPosition = targetY;
 
                 if (smoothScroll && gameObject.activeInHierarchy)
                 {
@@ -196,6 +257,7 @@ namespace NyawangSunda.UI
             }
             else
             {
+                _savedScrollPosition = 1f;
                 Refresh();
                 if (scrollRect != null) scrollRect.verticalNormalizedPosition = 1f;
             }
@@ -203,9 +265,11 @@ namespace NyawangSunda.UI
 
         private void HandleScrollSpy(Vector2 pos)
         {
-            if (_scrollCo != null || !gameObject.activeInHierarchy || cardSlots == null || cardSlots.Length < 12) return;
+            if (_isRestoringScroll || _scrollCo != null || !gameObject.activeInHierarchy || cardSlots == null || cardSlots.Length < 12) return;
             if (scrollRect == null || scrollRect.content == null || scrollRect.viewport == null) return;
             if (scrollRect.content.rect.height <= scrollRect.viewport.rect.height + 1f) return;
+
+            _savedScrollPosition = Mathf.Clamp01(pos.y);
 
             CulturalCategory inferred = pos.y > 0.72f
                 ? CulturalCategory.Senjata
@@ -348,6 +412,7 @@ namespace NyawangSunda.UI
             bool unlocked = _isUnlockedLookup != null && _isUnlockedLookup(item.id);
             if (unlocked)
             {
+                SaveCurrentScrollPosition();
                 OnUnlockedItemSelected?.Invoke(item);
             }
             else
