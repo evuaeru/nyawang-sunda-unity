@@ -57,9 +57,9 @@ namespace NyawangSunda.UI
         }
 
         private readonly List<CardTemplate> _templates = new List<CardTemplate>();
-        private readonly CandidateBox[] _scaleBestNormal = new CandidateBox[6];
-        private readonly CandidateBox[] _scaleBestFlipped = new CandidateBox[6];
-        private readonly CandidateBox[] _topCandidates = new CandidateBox[12];
+        private readonly CandidateBox[] _scaleBestNormal = new CandidateBox[7];
+        private readonly CandidateBox[] _scaleBestFlipped = new CandidateBox[7];
+        private readonly CandidateBox[] _topCandidates = new CandidateBox[14];
         private readonly float[] _scratchCoarse = new float[CoarseLen];
         private readonly float[] _scratchCoarseFlip = new float[CoarseLen];
         private readonly float[] _scratchCoarseCore = new float[CoarseCoreLen];
@@ -67,6 +67,8 @@ namespace NyawangSunda.UI
         private readonly float[] _scratchFull = new float[FullLen];
         private readonly float[] _scratchCore = new float[CoreLen];
         private readonly float[] _scratchChroma = new float[ChromaLen];
+        private readonly float[] _scratchCandAngles = new float[7];
+        private readonly float[] _scratchCandScores = new float[7];
 
         public int TemplateCount => _templates.Count;
         public string LastTopCandidateId { get; private set; }
@@ -149,9 +151,9 @@ namespace NyawangSunda.UI
             float retH = Mathf.Max(80f, reticleBounds.size.y);
 
             const float aspect = 1488f / 2079f;
-            float[] scaleFactors = { 0.82f, 1.00f, 1.18f, 1.32f, 1.50f, 1.70f };
-            float[] shiftsX = { -0.15f, 0f, 0.15f };
-            float[] shiftsY = { -0.32f, -0.22f, -0.11f, 0.02f, 0.15f };
+            float[] scaleFactors = { 0.80f, 1.05f, 1.35f, 1.72f, 2.15f, 2.60f, 3.05f };
+            float[] shiftsX = { -0.14f, 0f, 0.14f };
+            float[] shiftsY = { -0.26f, -0.13f, 0.00f, 0.14f };
 
             for (int k = 0; k < _scaleBestNormal.Length; k++)
             {
@@ -279,8 +281,8 @@ namespace NyawangSunda.UI
             LastDetectedCenter = bestCenter;
             LastDetectedHeight = bestHeight;
 
-            bool standardMatch = globalBest >= 0.50f && globalBestFull >= 0.42f && globalBestCore >= 0.44f && margin >= 0.06f;
-            bool strongLayoutHighMargin = globalBest >= 0.42f && globalBestFull >= 0.55f && globalBestCore >= 0.36f && margin >= 0.11f;
+            bool standardMatch = globalBest >= 0.54f && globalBestFull >= 0.46f && globalBestCore >= 0.46f && margin >= 0.07f;
+            bool strongLayoutHighMargin = globalBest >= 0.48f && globalBestFull >= 0.56f && globalBestCore >= 0.42f && margin >= 0.10f;
             if (standardMatch || strongLayoutHighMargin)
             {
                 matchedItem = globalBestItem;
@@ -342,7 +344,7 @@ namespace NyawangSunda.UI
 
             Rect containerRect = containerRt.rect;
             const float aspect = 1488f / 2079f;
-            float baseH = Mathf.Clamp(prevHeight, 120f, 650f);
+            float baseH = Mathf.Clamp(prevHeight, 120f, 820f);
 
             // Step 1: Local translation + scale neighborhood rotated by previous roll (handles rapid hand movement across entire frame).
             float[] shiftSteps = { -0.20f, -0.09f, 0f, 0.09f, 0.20f };
@@ -359,7 +361,7 @@ namespace NyawangSunda.UI
 
             for (int s = 0; s < scaleMults.Length; s++)
             {
-                float h = Mathf.Clamp(baseH * scaleMults[s], 120f, 680f);
+                float h = Mathf.Clamp(baseH * scaleMults[s], 120f, 860f);
                 float w = h * aspect;
 
                 for (int iy = 0; iy < shiftSteps.Length; iy++)
@@ -431,7 +433,7 @@ namespace NyawangSunda.UI
 
             for (int fs = 0; fs < fineScales.Length; fs++)
             {
-                float h = Mathf.Clamp(coarseH * fineScales[fs], 120f, 680f);
+                float h = Mathf.Clamp(coarseH * fineScales[fs], 120f, 860f);
                 float w = h * aspect;
 
                 for (int fy = 0; fy < fineShifts.Length; fy++)
@@ -475,13 +477,13 @@ namespace NyawangSunda.UI
                 alignedCenter = new Vector2((float)(sumX / sumW), (float)(sumY / sumW));
             }
 
-            // Step 2b: Refine roll angle cleanly around alignedCenter with soft continuous interpolation.
+            // Step 2b: Refine roll angle cleanly around alignedCenter using outer-perimeter weighted scoring
+            // so rich-artwork cards converge crisply onto the true roll peak without dragging back toward prevRollDeg.
             float[] angleDeltas = { -7f, -4f, -2f, 0f, 2f, 4f, 7f };
             float bestAngleScore = -1f;
             float peakRoll = prevRollDeg;
-            double angSumW = 0.0;
-            double angSum = 0.0;
             float alignedW = alignedH * aspect;
+            int validAngles = 0;
 
             for (int a = 0; a < angleDeltas.Length; a++)
             {
@@ -493,23 +495,35 @@ namespace NyawangSunda.UI
                 if (EvaluateSingleTargetFine(rgbaBuffer, texWidth, texHeight, axX, axY, axC, ayX, ayY, ayC,
                         alignedCenter.x - alignedW * 0.5f, alignedCenter.x + alignedW * 0.5f,
                         alignedCenter.y - alignedH * 0.5f, alignedCenter.y + alignedH * 0.5f,
-                        cosA, sinA, coarseFlip, targetTpl, out float sComb, out _, out _))
+                        cosA, sinA, coarseFlip, targetTpl, out float sComb, out float sFull, out _))
                 {
-                    if (sComb > bestAngleScore)
+                    float angleMetric = sFull * 0.70f + sComb * 0.30f;
+                    _scratchCandAngles[validAngles] = candAngle;
+                    _scratchCandScores[validAngles] = angleMetric;
+                    validAngles++;
+                    if (angleMetric > bestAngleScore)
                     {
-                        bestAngleScore = sComb;
+                        bestAngleScore = angleMetric;
                         peakRoll = candAngle;
-                    }
-                    if (sComb >= 0.44f)
-                    {
-                        float wt = Mathf.Pow(Mathf.Max(0f, sComb - 0.35f), 3f);
-                        angSumW += wt;
-                        angSum += candAngle * wt;
                     }
                 }
             }
 
-            float refinedRoll = angSumW > 1e-4 ? Mathf.Clamp((float)(angSum / angSumW), -26f, 26f) : peakRoll;
+            double angSumW = 0.0;
+            double angSum = 0.0;
+            float scoreFloor = bestAngleScore - 0.012f;
+            for (int i = 0; i < validAngles; i++)
+            {
+                if (_scratchCandScores[i] >= scoreFloor)
+                {
+                    float wt = _scratchCandScores[i] - scoreFloor + 0.005f;
+                    wt *= wt;
+                    angSumW += wt;
+                    angSum += _scratchCandAngles[i] * wt;
+                }
+            }
+
+            float refinedRoll = angSumW > 1e-6 ? Mathf.Clamp((float)(angSum / angSumW), -26f, 26f) : peakRoll;
 
             // Step 2c: Polish XY center first at refinedRoll, then sweep border-sensitive zoom scale.
             float[] polishShifts = { -6f, -2f, 0f, 2f, 6f };
@@ -563,7 +577,7 @@ namespace NyawangSunda.UI
             float peakH = alignedH;
             for (int fs = 0; fs < polishScales.Length; fs++)
             {
-                float h = Mathf.Clamp(alignedH * polishScales[fs], 120f, 680f);
+                float h = Mathf.Clamp(alignedH * polishScales[fs], 120f, 860f);
                 float w = h * aspect;
                 if (!EvaluateSingleTargetFine(rgbaBuffer, texWidth, texHeight, axX, axY, axC, ayX, ayY, ayC,
                         polishedCenter.x - w * 0.5f, polishedCenter.x + w * 0.5f,
@@ -878,13 +892,14 @@ namespace NyawangSunda.UI
 
         private static bool PassesCardFrameLuminanceGuard(float[] zeroMeanFull)
         {
-            // Sample zero-mean RGB intensities from FullW (16) x FullH (22) grid:
-            // Pure ivory band between bottom starburst tips & top of dark nameplate (gy=8, v ~ 0.38)
-            // so starburst triangles never false-reject Merak / Batiks while shifted dark sidebars are rejected.
-            float leftFlank = PixelLuma(zeroMeanFull, 3, 8) + PixelLuma(zeroMeanFull, 4, 8);
-            float rightFlank = PixelLuma(zeroMeanFull, 11, 8) + PixelLuma(zeroMeanFull, 12, 8);
-            float nameplate = PixelLuma(zeroMeanFull, 7, 4) + PixelLuma(zeroMeanFull, 8, 4);
-            return leftFlank > nameplate + 0.015f && rightFlank > nameplate + 0.015f;
+            // Radit's 12 card markers share dark brown vertical borders (gx=0, gx=15)
+            // and a bright warm-cream lower description panel (gy=2, gy=5, gx=4,7,8,11).
+            float leftEdge = (PixelLuma(zeroMeanFull, 0, 6) + PixelLuma(zeroMeanFull, 0, 10) + PixelLuma(zeroMeanFull, 0, 14)) / 3f;
+            float rightEdge = (PixelLuma(zeroMeanFull, 15, 6) + PixelLuma(zeroMeanFull, 15, 10) + PixelLuma(zeroMeanFull, 15, 14)) / 3f;
+            float bottomCream = (
+                PixelLuma(zeroMeanFull, 4, 2) + PixelLuma(zeroMeanFull, 7, 2) + PixelLuma(zeroMeanFull, 8, 2) + PixelLuma(zeroMeanFull, 11, 2) +
+                PixelLuma(zeroMeanFull, 4, 5) + PixelLuma(zeroMeanFull, 7, 5) + PixelLuma(zeroMeanFull, 8, 5) + PixelLuma(zeroMeanFull, 11, 5)) * 0.125f;
+            return bottomCream > leftEdge + 0.008f && bottomCream > rightEdge + 0.008f;
         }
 
         private static float PixelLuma(float[] vec, int gx, int gy)

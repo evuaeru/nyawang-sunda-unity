@@ -288,15 +288,20 @@ namespace NyawangSunda.UI
 
                         if (item.modelPrefab != null)
                         {
-                            ModelStageUtility.SpawnNormalizedModel(
+                            GameObject spawned = ModelStageUtility.SpawnNormalizedModel(
                                 item.modelPrefab,
                                 target.transform,
                                 "AR3D_" + item.id,
-                                0.085f,
-                                0.004f,
+                                0.095f,
+                                0.002f,
                                 ModelStageUtility.GetDefaultShowcaseEuler(item.category),
                                 item.detailTexture,
                                 item.animationClip);
+                            if (spawned != null)
+                            {
+                                // Offset +2cm toward the top half of the 10x14cm card so model stands directly over the artwork window.
+                                spawned.transform.localPosition = new Vector3(0f, 0f, 0.020f);
+                            }
                         }
 
                         target.gameObject.AddComponent<DefaultObserverEventHandler>();

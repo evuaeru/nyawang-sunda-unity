@@ -440,7 +440,7 @@ namespace NyawangSunda.UI
             _activeLiveItem = item;
             _lastLiveTrackSeenTime = Time.unscaledTime;
             _trackedCardCenter = cardCenter;
-            _trackedCardHeight = Mathf.Clamp(cardHeight, 120f, 680f);
+            _trackedCardHeight = Mathf.Clamp(cardHeight, 120f, 840f);
             _trackedCardRoll = cardRollDeg;
 
             if (!isSame)
@@ -453,18 +453,19 @@ namespace NyawangSunda.UI
                 }
             }
 
-            float targetH = Mathf.Clamp(_trackedCardHeight * 1.48f, 190f, 680f);
+            float targetH = Mathf.Clamp(_trackedCardHeight * 1.48f, 220f, 820f);
             float targetW = targetH * (720f / 1312f);
             float rad = cardRollDeg * Mathf.Deg2Rad;
             float cosR = Mathf.Cos(rad);
             float sinR = Mathf.Sin(rad);
             Vector2 cardUpAxis = new Vector2(-sinR, cosR);
 
-            // Card medallion sits +0.127*cardH above geometric center; elevated ARPreviewCamera places model base + ring at -0.188*targetH.
-            Vector2 medallionCenter = cardCenter + cardUpAxis * (_trackedCardHeight * 0.127f);
+            // Radit's arched artwork window sits +0.145*cardH above geometric center;
+            // elevated ARPreviewCamera places model base + summon ring at -0.188*targetH.
+            Vector2 artworkCenter = cardCenter + cardUpAxis * (_trackedCardHeight * 0.145f);
 
             _targetLiveSize = new Vector2(targetW, targetH);
-            _targetLivePos = medallionCenter + cardUpAxis * (targetH * 0.188f);
+            _targetLivePos = artworkCenter + cardUpAxis * (targetH * 0.188f);
             _targetLiveRoll = cardRollDeg;
 
             if (liveAROverlayRaw != null)

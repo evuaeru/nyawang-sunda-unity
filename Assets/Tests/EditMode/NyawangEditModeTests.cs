@@ -418,6 +418,37 @@ namespace NyawangSunda.Tests.EditMode
                 rgba[i + 3] = 255;
             }
             Assert.IsFalse(detector.TryMatchNormalizedBoxes(rgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out _, out _, out _), "Random noise must not match.");
+
+            // Close-up regression test: Tagog Anjing filling ~96% viewport width with subtle blue LCD screen tint.
+            Texture2D tagogTex = items[11].markerTexture;
+            for (int y = 0; y < frameH; y++)
+            {
+                float vScreen = (y + 0.5f) / frameH;
+                for (int x = 0; x < frameW; x++)
+                {
+                    float uScreen = (x + 0.5f) / frameW;
+                    int idx = (y * frameW + x) * 4;
+                    if (uScreen >= 0.02f && uScreen <= 0.98f && vScreen >= 0.18f && vScreen <= 0.82f)
+                    {
+                        float cu = Mathf.InverseLerp(0.02f, 0.98f, uScreen);
+                        float cv = Mathf.InverseLerp(0.18f, 0.82f, vScreen);
+                        Color col = tagogTex.GetPixelBilinear(cu, cv);
+                        rgba[idx] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.r * 235f), 0, 255);
+                        rgba[idx + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.g * 242f), 0, 255);
+                        rgba[idx + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.b * 255f + 12f), 0, 255);
+                    }
+                    else
+                    {
+                        rgba[idx] = 28; rgba[idx + 1] = 28; rgba[idx + 2] = 36;
+                    }
+                    rgba[idx + 3] = 255;
+                }
+            }
+            bool closeOk = detector.TryMatchNormalizedBoxes(rgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out CulturalItemData closeMatch, out float closeBest, out float closeRunner);
+            Assert.IsTrue(closeOk, $"Close-up Tagog Anjing must lock accurately (top={detector.LastTopCandidateId}, full={detector.LastBestFullScore:F3}, core={detector.LastBestCoreScore:F3}, best={closeBest:F3}, runner={closeRunner:F3}, h={detector.LastDetectedHeight:F1}, c={detector.LastDetectedCenter}, dbg={detector.LastBoxDebugInfo}).");
+            Assert.AreEqual("tagog", closeMatch.id, $"Close-up Tagog Anjing misclassified as '{closeMatch.id}'.");
+            Assert.GreaterOrEqual(detector.LastDetectedHeight, 480f, $"Close-up Tagog height too small: {detector.LastDetectedHeight:F1}");
+            Assert.Less(Vector2.Distance(detector.LastDetectedCenter, Vector2.zero), 45f, $"Close-up Tagog center drifted: {detector.LastDetectedCenter}");
         }
 
         [Test]
