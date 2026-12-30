@@ -76,6 +76,8 @@ namespace NyawangSunda.UI
         private int _pendingMatchHits;
         private float _lastMatchCandidateTime;
         private CulturalItemData _activeLiveItem;
+        private CulturalItemData _recentLiveItem;
+        private float _recentLiveSeenTime;
         private float _lastLiveTrackSeenTime;
         private Vector2 _trackedCardCenter;
         private float _trackedCardHeight = 260f;
@@ -213,7 +215,7 @@ namespace NyawangSunda.UI
             if (mirrorToggleButton != null) mirrorToggleButton.onClick.AddListener(ToggleManualMirror);
             if (simDrawerCloseButton != null) simDrawerCloseButton.onClick.AddListener(() => SetDrawerOpen(false));
             if (liveDetailButton != null) liveDetailButton.onClick.AddListener(HandleLiveDetailClicked);
-            if (liveCloseButton != null) liveCloseButton.onClick.AddListener(ClearLiveAROverlay);
+            if (liveCloseButton != null) liveCloseButton.onClick.AddListener(HandleLiveCloseClicked);
 
             if (liveAROverlayRaw != null)
             {
@@ -289,6 +291,7 @@ namespace NyawangSunda.UI
             _manualMirrorFix = false;
             _pendingMatchId = null;
             _pendingMatchHits = 0;
+            _recentLiveItem = null;
             _lastFallbackScanTime = 0f;
             _nextMarkerScanTime = Time.unscaledTime + 0.35f;
             ClearLiveAROverlay();
@@ -337,6 +340,7 @@ namespace NyawangSunda.UI
             _drawerCo = null;
             _flipSpinCo = null;
             _isScanning = false;
+            _recentLiveItem = null;
             ClearLiveAROverlay();
             StopWebcam();
             if (vuforiaBridge != null) vuforiaBridge.DeactivateAR();
@@ -479,6 +483,8 @@ namespace NyawangSunda.UI
             if (item == null) return;
             bool isSame = _activeLiveItem != null && _activeLiveItem.id == item.id;
             _activeLiveItem = item;
+            _recentLiveItem = item;
+            _recentLiveSeenTime = Time.unscaledTime;
             _lastLiveTrackSeenTime = Time.unscaledTime;
             _trackedCardCenter = cardCenter;
             _trackedCardHeight = Mathf.Clamp(cardHeight, 120f, 840f);
@@ -633,10 +639,17 @@ namespace NyawangSunda.UI
             if (gameObject.activeInHierarchy) RefreshActiveCameraStatusHint();
         }
 
+        private void HandleLiveCloseClicked()
+        {
+            _recentLiveItem = null;
+            ClearLiveAROverlay();
+        }
+
         private void HandleLiveDetailClicked()
         {
             if (_activeLiveItem == null || _isScanning) return;
             CulturalItemData target = _activeLiveItem;
+            _recentLiveItem = null;
             ClearLiveAROverlay();
             TriggerSimulatedScan(target);
         }
@@ -1967,6 +1980,19 @@ namespace NyawangSunda.UI
         private void HandleShutterClicked()
         {
             if (_isScanning || _items.Count == 0) return;
+
+            CulturalItemData liveTarget = _activeLiveItem;
+            if (liveTarget == null && _recentLiveItem != null && (Time.unscaledTime - _recentLiveSeenTime) <= 1.2f)
+            {
+                liveTarget = _recentLiveItem;
+            }
+            if (liveTarget != null)
+            {
+                _recentLiveItem = null;
+                ClearLiveAROverlay();
+                TriggerSimulatedScan(liveTarget);
+                return;
+            }
 
             CulturalItemData picked = null;
             for (int i = 0; i < _items.Count; i++)

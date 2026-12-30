@@ -788,6 +788,18 @@ namespace NyawangSunda.Tests.EditMode
             Assert.AreEqual(7f, camTf.localEulerAngles.x, 0.25f, "Stage camera must restore 7 deg showcase angle in Studio mode.");
         }
 
+        [Test]
+        public void ModelOrientationAndVuforiaCardScale_KeepBatikForwardAndHousesWithinCard()
+        {
+            Assert.AreEqual(155f, ModelStageUtility.GetDefaultShowcaseEuler(CulturalCategory.Batik).y, 0.1f,
+                "Batik ATBM front (+Z Kain_Batik) must match RumahAdat +155 deg yaw so +25 deg alignYaw faces -Z toward user.");
+            Assert.AreEqual(155f, ModelStageUtility.GetDefaultShowcaseEuler(CulturalCategory.RumahAdat).y, 0.1f);
+            Assert.LessOrEqual(VuforiaARBridge.GetCardTargetModelExtent(CulturalCategory.RumahAdat), 0.092f,
+                "RumahAdat square grass plot must stay inside the 10cm card width without spilling off the phone.");
+            Assert.LessOrEqual(VuforiaARBridge.GetCardTargetModelExtent(CulturalCategory.Batik), 0.10f,
+                "Batik loom must stay comfortably within the 10cm card width.");
+        }
+
         private static int CountMissingScriptsRecursive(GameObject go)
         {
             int count = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(go);

@@ -237,6 +237,20 @@ namespace NyawangSunda.UI
             OnARReady?.Invoke();
         }
 
+        public static float GetCardTargetModelExtent(CulturalCategory category)
+        {
+            switch (category)
+            {
+                case CulturalCategory.Senjata:
+                    return 0.112f;
+                case CulturalCategory.RumahAdat:
+                    return 0.088f;
+                case CulturalCategory.Batik:
+                default:
+                    return 0.098f;
+            }
+        }
+
         private void EnsureInstantImageTargets()
         {
             if (_targetsCreated || VuforiaBehaviour.Instance == null || VuforiaBehaviour.Instance.ObserverFactory == null)
@@ -340,7 +354,7 @@ namespace NyawangSunda.UI
 
                         if (item.modelPrefab != null)
                         {
-                            float arExtent = item.category == CulturalCategory.Senjata ? 0.115f : 0.128f;
+                            float arExtent = GetCardTargetModelExtent(item.category);
                             Vector3 arEuler = ModelStageUtility.GetDefaultShowcaseEuler(item.category) + new Vector3(0f, item.category == CulturalCategory.Senjata ? 20f : 25f, 0f);
                             float arBaseY = 0.002f;
                             GameObject spawned = ModelStageUtility.SpawnNormalizedModel(
@@ -354,7 +368,7 @@ namespace NyawangSunda.UI
                                 item.animationClip);
                             if (spawned != null)
                             {
-                                // Center slightly above midpoint so the enlarged 3D model spans across the full 10x14cm card surface.
+                                // Center slightly above midpoint so the 3D model sits neatly inside the 10x14cm card surface.
                                 spawned.transform.localPosition = new Vector3(0f, 0f, 0.003f);
                             }
                         }

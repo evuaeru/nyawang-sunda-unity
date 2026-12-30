@@ -402,6 +402,23 @@ namespace NyawangSunda.Tests.PlayMode
                 Assert.IsFalse(camCtrl.IsUsingWebcam, "Leaving CameraAR must stop WebCamTexture.");
                 Assert.IsFalse(arBridge.IsVuforiaRunning, "Leaving CameraAR must stop Vuforia.");
 
+                // Regression: when a card (e.g. Julang Ngapak) is actively locked in CameraAR,
+                // pressing the red Shutter button must open Julang Ngapak (never cycle to an unrelated card).
+                uiManager.NavigateTo(AppScreen.CameraAR, false);
+                yield return null;
+                CulturalItemData julangTarget = CulturalDatabase.CreateAll().Find(x => x.id == "julang");
+                Assert.IsNotNull(julangTarget);
+                var recMethod = typeof(CameraARController).GetMethod("HandleVuforiaTargetRecognized",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                Assert.IsNotNull(recMethod);
+                recMethod.Invoke(camCtrl, new object[] { julangTarget });
+                Button shutterBtn = FindRequired<Button>(camTr, "Btn_Camera_Shutter");
+                shutterBtn.onClick.Invoke();
+                yield return new WaitForSecondsRealtime(0.75f);
+                Assert.AreEqual(AppScreen.ARResult, uiManager.CurrentScreen);
+                TMP_Text resTitle = FindRequired<TMP_Text>(camTr.parent.Find("Screen_ARResult"), "Result_Title");
+                Assert.AreEqual("Julang Ngapak", resTitle.text, "Shutter must open the currently tracked Julang Ngapak card.");
+
                 Assert.AreEqual(0, errors.Count, "Unhandled exceptions occurred: " + string.Join("; ", errors));
             }
             finally

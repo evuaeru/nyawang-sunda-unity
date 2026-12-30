@@ -16,7 +16,7 @@ namespace NyawangSunda.Data
                 case CulturalCategory.Senjata:
                     return new Vector3(0f, -20f, 0f);
                 case CulturalCategory.Batik:
-                    return new Vector3(0f, -25f, 0f);
+                    return new Vector3(0f, 155f, 0f);
                 case CulturalCategory.RumahAdat:
                     return new Vector3(0f, 155f, 0f);
                 default:
