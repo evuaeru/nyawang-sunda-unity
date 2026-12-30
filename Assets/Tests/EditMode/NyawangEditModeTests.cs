@@ -495,7 +495,7 @@ namespace NyawangSunda.Tests.EditMode
             float cx = frameW * 0.5f;
             float cy = frameH * 0.5f;
             Quaternion tiltRot = Quaternion.Euler(-35f, 0f, 10f); // Card laid back 35 deg + slight roll
-            Vector3 cardCenter = new Vector3(0f, 0f, 4.6f);
+            Vector3 cardCenter = new Vector3(0f, 0f, 3.4f);
             Vector3 normal = tiltRot * Vector3.back;
             float cardW = CardMarkerDetector.CardPhysicalWidth;
             float cardH = CardMarkerDetector.CardPhysicalHeight;
@@ -597,7 +597,7 @@ namespace NyawangSunda.Tests.EditMode
                     Assert.IsTrue(got, $"Real screenshot '{shot.file}' expected '{shot.expectedId}' to lock (dbg={detector.LastBoxDebugInfo}).");
                     Assert.AreEqual(shot.expectedId, realMatch.id, $"Real screenshot '{shot.file}' misclassified as '{realMatch.id}' (dbg={detector.LastBoxDebugInfo}).");
                     Assert.IsTrue(detector.HasValid6DOFPose, $"Real screenshot '{shot.file}' must have valid 6DOF pose.");
-                    Assert.GreaterOrEqual(detector.LastPoseLocalPosition.z, 1.5f, $"Real screenshot '{shot.file}' Z too close: {detector.LastPoseLocalPosition.z:F2}");
+                    Assert.GreaterOrEqual(detector.LastPoseLocalPosition.z, 1.15f, $"Real screenshot '{shot.file}' Z too close: {detector.LastPoseLocalPosition.z:F2}");
                     Assert.LessOrEqual(detector.LastPoseLocalPosition.z, 10.0f, $"Real screenshot '{shot.file}' Z too far: {detector.LastPoseLocalPosition.z:F2}");
                 }
             }

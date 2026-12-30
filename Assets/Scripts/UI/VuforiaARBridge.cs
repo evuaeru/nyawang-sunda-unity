@@ -289,19 +289,22 @@ namespace NyawangSunda.UI
 
                         if (item.modelPrefab != null)
                         {
+                            float arExtent = item.category == CulturalCategory.Senjata ? 0.115f : 0.128f;
+                            Vector3 arEuler = ModelStageUtility.GetDefaultShowcaseEuler(item.category) + new Vector3(0f, item.category == CulturalCategory.Senjata ? 20f : 25f, 0f);
+                            float arBaseY = 0.002f;
                             GameObject spawned = ModelStageUtility.SpawnNormalizedModel(
                                 item.modelPrefab,
                                 target.transform,
                                 "AR3D_" + item.id,
-                                0.095f,
-                                0.002f,
-                                ModelStageUtility.GetDefaultShowcaseEuler(item.category),
+                                arExtent,
+                                arBaseY,
+                                arEuler,
                                 item.detailTexture,
                                 item.animationClip);
                             if (spawned != null)
                             {
-                                // Offset +2cm toward the top half of the 10x14cm card so model stands directly over the artwork window.
-                                spawned.transform.localPosition = new Vector3(0f, 0f, 0.020f);
+                                // Center slightly above midpoint so the enlarged 3D model spans across the full 10x14cm card surface.
+                                spawned.transform.localPosition = new Vector3(0f, 0f, 0.003f);
                             }
                         }
 

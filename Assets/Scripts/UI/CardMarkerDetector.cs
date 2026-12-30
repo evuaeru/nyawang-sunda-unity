@@ -17,8 +17,8 @@ namespace NyawangSunda.UI
     public sealed class CardMarkerDetector
     {
         public const float LiveCameraVerticalFov = 48f;
-        public const float CardPhysicalWidth = 1.68f;
-        public const float CardPhysicalHeight = 1.68f * (2079f / 1488f);
+        public const float CardPhysicalWidth = 1.18f;
+        public const float CardPhysicalHeight = 1.18f * (2079f / 1488f);
 
         private const float CardAspect = 1488f / 2079f;
         private const int LiveImageWidth = 240;
@@ -756,7 +756,7 @@ namespace NyawangSunda.UI
 
             Vector3 t = ct / scale;
 
-            if (t.z < 1.35f || t.z > 15.0f) return false;
+            if (t.z < 1.05f || t.z > 15.0f) return false;
 
             // Gram-Schmidt orthonormalize (rX, rZ) cleanly while preserving card plane tilt.
             Vector3 normal = Vector3.Cross(rZ, rX);
@@ -782,8 +782,8 @@ namespace NyawangSunda.UI
             // Thus model's +Y stands perpendicular out of the card surface and tilts with card elevation!
             cardLocalRot = Quaternion.LookRotation(rZ, normal);
 
-            // Anchor model base (y = -0.32f in ModelSpinRoot) & summon ring flush on the arched artwork window (+0.155 * cardH).
-            artworkLocalPos = t + rZ * (CardPhysicalHeight * 0.155f) + normal * 0.32f;
+            // Anchor model base (y = -0.32f in ModelSpinRoot) & summon ring centered across the full card surface (+0.02 * cardH).
+            artworkLocalPos = t + rZ * (CardPhysicalHeight * 0.02f) + normal * 0.32f;
 
             Vector2 up2D = new Vector2(rZ.x, rZ.y);
             if (up2D.sqrMagnitude > 1e-4f)

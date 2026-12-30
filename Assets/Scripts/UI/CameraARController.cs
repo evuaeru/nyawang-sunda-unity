@@ -501,7 +501,7 @@ namespace NyawangSunda.UI
                     float posJump = Vector3.Distance(posePos, _targetLivePosePos);
                     float zRatio = posePos.z / Mathf.Max(0.1f, _targetLivePosePos.z);
                     float rotJump = Quaternion.Angle(poseRot, _targetLivePoseRot);
-                    bool isWildJump = zRatio < 0.65f || zRatio > 1.55f || posJump > 1.30f || rotJump > 38f;
+                    bool isWildJump = zRatio < 0.65f || zRatio > 1.55f || posJump > 1.15f || rotJump > 38f;
                     if (isWildJump && _markerDetector.LastInlierCount < 24)
                     {
                         _consecutivePoseJumpCount++;
