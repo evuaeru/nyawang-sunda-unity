@@ -56,6 +56,7 @@ namespace NyawangSunda.UI
         private bool _isExpanded;
         private bool _isAutoRotating = true;
         private bool _isUsingLive6DOF;
+        private CulturalCategory _activeLiveCategory = CulturalCategory.Senjata;
         private bool _isInteracting;
         private float _resumeAutoRotateAtTime = -10f;
         private float _targetZoom = 1f;
@@ -328,6 +329,7 @@ namespace NyawangSunda.UI
             _targetZoom = 1f;
             _currentZoom = 1f;
             _isUsingLive6DOF = false;
+            _activeLiveCategory = item.category;
             SetPedestalVisible(false);
             ApplyStageCameraPreset(true);
             ShowCulturalModel(item);
@@ -362,16 +364,20 @@ namespace NyawangSunda.UI
 
             if (modelSpinRoot != null)
             {
+                // Compensate studio showcase yaw so 3D models sit square and parallel with the physical card frame.
+                float alignYaw = _activeLiveCategory == CulturalCategory.Senjata ? 20f : 25f;
+                Quaternion alignedRot = localRot * Quaternion.Euler(0f, alignYaw, 0f);
                 if (instant)
                 {
                     modelSpinRoot.localPosition = localPos;
-                    modelSpinRoot.localRotation = localRot;
+                    modelSpinRoot.localRotation = alignedRot;
                 }
                 else
                 {
-                    float t = 1f - Mathf.Exp(-16f * Time.unscaledDeltaTime);
-                    modelSpinRoot.localPosition = Vector3.Lerp(modelSpinRoot.localPosition, localPos, t);
-                    modelSpinRoot.localRotation = Quaternion.Slerp(modelSpinRoot.localRotation, localRot, t);
+                    float posT = 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime);
+                    float rotT = 1f - Mathf.Exp(-9f * Time.unscaledDeltaTime);
+                    modelSpinRoot.localPosition = Vector3.Lerp(modelSpinRoot.localPosition, localPos, posT);
+                    modelSpinRoot.localRotation = Quaternion.Slerp(modelSpinRoot.localRotation, alignedRot, rotT);
                 }
             }
         }

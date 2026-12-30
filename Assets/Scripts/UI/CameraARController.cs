@@ -84,6 +84,7 @@ namespace NyawangSunda.UI
         private Vector2 _targetLiveSize = new Vector2(240f, 437f);
         private float _targetLiveRoll;
         private bool _hasLive6DOFPose;
+        private int _consecutivePoseJumpCount;
         private Vector3 _targetLivePosePos;
         private Quaternion _targetLivePoseRot = Quaternion.identity;
         private float _liveViewportAspect = 412f / 917f;
@@ -495,6 +496,30 @@ namespace NyawangSunda.UI
 
             if (showScreenOverlayModel && use6DOFPose && liveAROverlayRaw != null)
             {
+                if (isSame && _hasLive6DOFPose)
+                {
+                    float posJump = Vector3.Distance(posePos, _targetLivePosePos);
+                    float zRatio = posePos.z / Mathf.Max(0.1f, _targetLivePosePos.z);
+                    float rotJump = Quaternion.Angle(poseRot, _targetLivePoseRot);
+                    bool isWildJump = zRatio < 0.65f || zRatio > 1.55f || posJump > 1.30f || rotJump > 38f;
+                    if (isWildJump && _markerDetector.LastInlierCount < 24)
+                    {
+                        _consecutivePoseJumpCount++;
+                        if (_consecutivePoseJumpCount < 3)
+                        {
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        _consecutivePoseJumpCount = 0;
+                    }
+                }
+                else
+                {
+                    _consecutivePoseJumpCount = 0;
+                }
+
                 if (_containerRt == null) _containerRt = GetComponent<RectTransform>();
                 float vpW = _containerRt != null && _containerRt.rect.width > 1f ? _containerRt.rect.width : 412f;
                 float vpH = _containerRt != null && _containerRt.rect.height > 1f ? _containerRt.rect.height : 917f;
@@ -522,9 +547,10 @@ namespace NyawangSunda.UI
                     _liveViewportAspect,
                     !isSame);
 
+                if (scanLineTransform != null) scanLineTransform.gameObject.SetActive(false);
+                if (reticleImage != null) reticleImage.color = new Color(0.24f, 0.85f, 0.48f, 0f);
                 if (liveCardActionBar != null) liveCardActionBar.SetActive(true);
                 if (liveCardTitleLabel != null) liveCardTitleLabel.text = $"{item.title} • 3D AR";
-                if (reticleImage != null) reticleImage.color = new Color(0.24f, 0.85f, 0.48f, isSame ? 0.14f : 0.55f);
                 SetHintStatus($"3D {item.title} terkunci di atas kartu • Miringkan kartu untuk lihat sudut 3D", false);
                 return;
             }
@@ -574,7 +600,8 @@ namespace NyawangSunda.UI
 
             if (liveCardActionBar != null) liveCardActionBar.SetActive(true);
             if (liveCardTitleLabel != null) liveCardTitleLabel.text = $"{item.title} • 3D AR";
-            if (reticleImage != null) reticleImage.color = new Color(0.24f, 0.85f, 0.48f, isSame ? 0.18f : 0.65f);
+            if (scanLineTransform != null) scanLineTransform.gameObject.SetActive(false);
+            if (reticleImage != null) reticleImage.color = new Color(0.24f, 0.85f, 0.48f, 0f);
             SetHintStatus($"3D {item.title} di atas kartu", false);
         }
 
@@ -582,6 +609,7 @@ namespace NyawangSunda.UI
         {
             _activeLiveItem = null;
             _hasLive6DOFPose = false;
+            _consecutivePoseJumpCount = 0;
             _trackedCardCenter = Vector2.zero;
             _trackedCardHeight = 260f;
             _trackedCardRoll = 0f;
@@ -598,6 +626,7 @@ namespace NyawangSunda.UI
                 liveAROverlayRaw.gameObject.SetActive(false);
             }
             if (liveCardActionBar != null) liveCardActionBar.SetActive(false);
+            if (scanLineTransform != null) scanLineTransform.gameObject.SetActive(true);
             if (reticleImage != null) reticleImage.color = Color.white;
             arResultController?.ResetLive6DOFStage();
             arResultController?.SetPedestalVisible(true);

@@ -17,8 +17,8 @@ namespace NyawangSunda.UI
     public sealed class CardMarkerDetector
     {
         public const float LiveCameraVerticalFov = 48f;
-        public const float CardPhysicalWidth = 1.40f;
-        public const float CardPhysicalHeight = 1.40f * (2079f / 1488f);
+        public const float CardPhysicalWidth = 1.68f;
+        public const float CardPhysicalHeight = 1.68f * (2079f / 1488f);
 
         private const float CardAspect = 1488f / 2079f;
         private const int LiveImageWidth = 240;
@@ -373,6 +373,7 @@ namespace NyawangSunda.UI
 
             int topTry = tplCount;
             int globalBestInliers = 0;
+            int bestRejectedInliers = 0;
             float globalBestCombined = -1f;
             float globalBestCore = 0f;
             float globalBestRunner = 0f;
@@ -397,8 +398,9 @@ namespace NyawangSunda.UI
                 int inliers = EstimateHomographyRansac(tpl, _liveKeypoints, matches, 180, 1337 + c * 97, _homography, _bestInliers);
                 if (inliers < 8)
                 {
-                    if (inliers > globalBestInliers)
+                    if (inliers > bestRejectedInliers)
                     {
+                        bestRejectedInliers = inliers;
                         LastTopCandidateId = tpl.Item.id;
                         LastInlierCount = inliers;
                         LastBoxDebugInfo = $"low_inl mir={mirrored} id={tpl.Item.id} inl={inliers}/{matches.Count} liveKps={_liveKeypoints.Count}";
@@ -406,10 +408,36 @@ namespace NyawangSunda.UI
                     continue;
                 }
 
+                // Validate spatial spread of inliers so clustered points in one corner cannot extrapolate a wild homography.
+                if (!HasSufficientInlierSpread(tpl, _bestInliers, 0.14f, 0.08f))
+                {
+                    if (inliers > bestRejectedInliers)
+                    {
+                        bestRejectedInliers = inliers;
+                        LastBoxDebugInfo = $"bad_spread mir={mirrored} id={tpl.Item.id} inl={inliers}/{matches.Count}";
+                    }
+                    continue;
+                }
+
                 // Validate projected card quad geometry before running photometric check.
                 if (!ValidateProjectedQuad(_homography, _liveW, _liveH, 24f, 1200f, _quadPx))
                 {
-                    if (inliers > globalBestInliers) LastBoxDebugInfo = $"bad_quad mir={mirrored} id={tpl.Item.id} inl={inliers}/{matches.Count}";
+                    if (inliers > bestRejectedInliers)
+                    {
+                        bestRejectedInliers = inliers;
+                        LastBoxDebugInfo = $"bad_quad mir={mirrored} id={tpl.Item.id} inl={inliers}/{matches.Count}";
+                    }
+                    continue;
+                }
+
+                // Validate metric 6DOF pose sanity (reject sheared/edge-on/exploded homographies).
+                if (!DecomposeHomographyTo6DOFPose(_homography, mirrored, _liveW, _liveH, out Vector3 chkPos, out Quaternion chkRot, out _))
+                {
+                    if (inliers > bestRejectedInliers)
+                    {
+                        bestRejectedInliers = inliers;
+                        LastBoxDebugInfo = $"bad_pose mir={mirrored} id={tpl.Item.id} inl={inliers}/{matches.Count} chkPos={chkPos:F2} chkUp={chkRot * Vector3.up:F2}";
+                    }
                     continue;
                 }
 
@@ -420,7 +448,11 @@ namespace NyawangSunda.UI
                         _homography, mirrored, tIdx,
                         out float tplCore, out float topRectCore, out float runnerRectCore, out int topRectIdx))
                 {
-                    if (inliers > globalBestInliers) LastBoxDebugInfo = $"rect_oob mir={mirrored} id={tpl.Item.id} inl={inliers}/{matches.Count}";
+                    if (inliers > bestRejectedInliers)
+                    {
+                        bestRejectedInliers = inliers;
+                        LastBoxDebugInfo = $"rect_oob mir={mirrored} id={tpl.Item.id} inl={inliers}/{matches.Count}";
+                    }
                     continue;
                 }
 
@@ -436,8 +468,9 @@ namespace NyawangSunda.UI
                 bool gateUltraVisual = inliers >= 8 && tplCore >= 0.72f && matchesTopVisual && margin >= 0.22f;
                 if (!gateVisual && !gateHeavyGlare && !gateUltraVisual)
                 {
-                    if (inliers > globalBestInliers)
+                    if (inliers > bestRejectedInliers)
                     {
+                        bestRejectedInliers = inliers;
                         LastTopCandidateId = tpl.Item.id;
                         LastBestCoreScore = tplCore;
                         LastInlierCount = inliers;
@@ -562,9 +595,21 @@ namespace NyawangSunda.UI
                 return false;
             }
 
+            if (!HasSufficientInlierSpread(targetTpl, _bestInliers, 0.14f, 0.08f))
+            {
+                LastBoxDebugInfo = $"track_bad_spread inl={inliers}";
+                return false;
+            }
+
             if (!ValidateProjectedQuad(_homography, _liveW, _liveH, 20f, 1300f, _quadPx))
             {
                 LastBoxDebugInfo = "track_bad_quad";
+                return false;
+            }
+
+            if (!DecomposeHomographyTo6DOFPose(_homography, mirrored, _liveW, _liveH, out _, out _, out _))
+            {
+                LastBoxDebugInfo = $"track_bad_pose inl={inliers}";
                 return false;
             }
 
@@ -701,12 +746,17 @@ namespace NyawangSunda.UI
             float n2 = c2.magnitude;
             if (n1 < 1e-6f || n2 < 1e-6f) return false;
 
+            float scaleRatio = Mathf.Max(n1, n2) / Mathf.Max(1e-6f, Mathf.Min(n1, n2));
+            if (scaleRatio > 2.10f) return false;
+
             float scale = 0.5f * (n1 + n2);
             Vector3 rX = c1 / n1; // Card local right (+X)
             Vector3 rZ = c2 / n2; // Card local top (+Z in model stage, lies along card plane!)
+            if (Mathf.Abs(Vector3.Dot(rX, rZ)) > 0.65f) return false;
+
             Vector3 t = ct / scale;
 
-            if (t.z < 0.4f || t.z > 25f) return false;
+            if (t.z < 1.35f || t.z > 15.0f) return false;
 
             // Gram-Schmidt orthonormalize (rX, rZ) cleanly while preserving card plane tilt.
             Vector3 normal = Vector3.Cross(rZ, rX);
@@ -719,6 +769,10 @@ namespace NyawangSunda.UI
                 normal = -normal;
             }
 
+            // Reject grazing / edge-on flips that explode pose error on perspective cards.
+            float viewCos = Vector3.Dot(normal, (-t).normalized);
+            if (viewCos < 0.22f) return false;
+
             // Re-orthogonalize card up (rZ) inside the plane perpendicular to normal.
             rZ = (rZ - normal * Vector3.Dot(rZ, normal));
             if (rZ.sqrMagnitude < 1e-6f) return false;
@@ -728,8 +782,8 @@ namespace NyawangSunda.UI
             // Thus model's +Y stands perpendicular out of the card surface and tilts with card elevation!
             cardLocalRot = Quaternion.LookRotation(rZ, normal);
 
-            // Anchor model base (y = -0.32f in ModelSpinRoot) & summon ring flush on the arched artwork window (+0.145 * cardH).
-            artworkLocalPos = t + rZ * (CardPhysicalHeight * 0.145f) + normal * 0.32f;
+            // Anchor model base (y = -0.32f in ModelSpinRoot) & summon ring flush on the arched artwork window (+0.155 * cardH).
+            artworkLocalPos = t + rZ * (CardPhysicalHeight * 0.155f) + normal * 0.32f;
 
             Vector2 up2D = new Vector2(rZ.x, rZ.y);
             if (up2D.sqrMagnitude > 1e-4f)
@@ -988,10 +1042,29 @@ namespace NyawangSunda.UI
                 }
             }
 
-            // Robust refit: only accept DLT refit if it preserves or improves inlier count and produces a valid quad.
+            // Robust refit: only accept DLT refit if it preserves tight inliers (<=3.2px) and valid quad/pose.
             if (bestCount >= 6)
             {
-                if (RefitHomographyDLT(tpl, liveKps, outInliers, _candHomography) &&
+                const double tightSq = 3.2 * 3.2;
+                _candidateInliers.Clear();
+                for (int m = 0; m < n; m++)
+                {
+                    Keypoint tk = tpl.Keypoints[matches[m].TplIdx];
+                    Keypoint lk = liveKps[matches[m].LiveIdx];
+                    double u = tk.NormU;
+                    double v = tk.NormV;
+                    double w = outH[6] * u + outH[7] * v + outH[8];
+                    if (Math.Abs(w) < 1e-7) continue;
+                    double dx = (outH[0] * u + outH[1] * v + outH[2]) / w - lk.X;
+                    double dy = (outH[3] * u + outH[4] * v + outH[5]) / w - lk.Y;
+                    if (dx * dx + dy * dy <= tightSq)
+                    {
+                        _candidateInliers.Add(matches[m]);
+                    }
+                }
+
+                List<FeatureMatch> refitSet = _candidateInliers.Count >= 6 ? _candidateInliers : outInliers;
+                if (RefitHomographyDLT(tpl, liveKps, refitSet, _candHomography) &&
                     ValidateProjectedQuad(_candHomography, _liveW, _liveH, 16f, 2000f, _quadPx))
                 {
                     int refitInliers = 0;
@@ -1197,6 +1270,22 @@ namespace NyawangSunda.UI
                 x[i] = sum / A[i, i];
             }
             return true;
+        }
+
+        private static bool HasSufficientInlierSpread(CardTemplate tpl, List<FeatureMatch> inliers, float minSpanU, float minSpanV)
+        {
+            if (inliers == null || inliers.Count < 4) return false;
+            float minU = float.MaxValue, maxU = float.MinValue;
+            float minV = float.MaxValue, maxV = float.MinValue;
+            for (int i = 0; i < inliers.Count; i++)
+            {
+                Keypoint kp = tpl.Keypoints[inliers[i].TplIdx];
+                if (kp.NormU < minU) minU = kp.NormU;
+                if (kp.NormU > maxU) maxU = kp.NormU;
+                if (kp.NormV < minV) minV = kp.NormV;
+                if (kp.NormV > maxV) maxV = kp.NormV;
+            }
+            return (maxU - minU) >= minSpanU && (maxV - minV) >= minSpanV;
         }
 
         private static bool ValidateProjectedQuad(double[] H, int imgW, int imgH, float minEdge, float maxEdge, Vector2[] outQuad)
