@@ -100,6 +100,10 @@ namespace NyawangSunda.Tests.EditMode
             Image camHintBanner = FindDeepChild(vp, "NotifBar_CameraHint")?.GetComponent<Image>();
             Assert.IsNotNull(camHintBanner, "NotifBar_CameraHint must exist in Screen_CameraAR.");
             Assert.IsNotNull(camHintBanner.sprite, "NotifBar_CameraHint sprite from Figma must be assigned.");
+
+            Image ctaChevronImg = FindDeepChild(vp, "CTA_ArrowCircle")?.Find("Chevron")?.GetComponent<Image>();
+            Assert.IsNotNull(ctaChevronImg, "Home CTA chevron must use vector Image sprite rather than TMP '>' glyph.");
+            Assert.IsNotNull(ctaChevronImg.sprite, "CTA chevron sprite must be assigned.");
         }
 
         [Test]

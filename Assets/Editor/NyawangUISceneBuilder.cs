@@ -481,11 +481,19 @@ namespace NyawangSunda.Editor
             ctaSub.GetComponent<TMP_Text>().textWrappingMode = TextWrappingModes.Normal;
             SetTopLeftRect(ctaSub.GetComponent<RectTransform>(), 80f, 70f, 222f, 34f);
 
-            GameObject ctaArrowCircle = CreateShapePanel("CTA_ArrowCircle", btnMulaiScan.transform, ShapeCircle, new Color32(0xD9, 0xD9, 0xD9, 0x4D));
+            GameObject ctaArrowCircle = CreateShapePanel("CTA_ArrowCircle", btnMulaiScan.transform, ShapeCircle, new Color32(0xFF, 0xFF, 0xFF, 0x45));
+            ctaArrowCircle.GetComponent<Image>().raycastTarget = false;
             SetTopLeftRect(ctaArrowCircle.GetComponent<RectTransform>(), 325f, 53f, 31f, 31f);
-            GameObject ctaChevron = CreateText("Chevron", ctaArrowCircle.transform, ">", 15, FontStyles.Bold, Color.white, TextAlignmentOptions.Center);
-            StretchFull(ctaChevron.GetComponent<RectTransform>());
-            ctaChevron.AddComponent<NyawangIdleMotion>().Configure(NyawangIdleMotion.MotionKind.HorizontalNudge, 2.2f, 3.8f);
+
+            GameObject ctaChevron = CreateSpriteImage("Chevron", ctaArrowCircle.transform, "02_Home/MenuCards/Icon_Chevron_Right.png", true);
+            ctaChevron.GetComponent<Image>().raycastTarget = false;
+            RectTransform chevRt = ctaChevron.GetComponent<RectTransform>();
+            chevRt.anchorMin = new Vector2(0.5f, 0.5f);
+            chevRt.anchorMax = new Vector2(0.5f, 0.5f);
+            chevRt.pivot = new Vector2(0.5f, 0.5f);
+            chevRt.anchoredPosition = Vector2.zero;
+            chevRt.sizeDelta = new Vector2(15f, 15f);
+            ctaChevron.AddComponent<NyawangIdleMotion>().Configure(NyawangIdleMotion.MotionKind.HorizontalNudge, 1.2f, 3.2f);
 
             // --- Menu Cards Row (top=452, 182x129 each, gap=14px) ---
             GameObject menuRow = new GameObject("MenuCards_Row", typeof(RectTransform));
