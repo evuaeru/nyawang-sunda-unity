@@ -621,5 +621,77 @@ namespace NyawangSunda.Tests.PlayMode
                 PlayerPrefs.Save();
             }
         }
+
+        [UnityTest]
+        public IEnumerator ARStage_DragResumesAutoRotate_AndSupportsScrollAndPinchZoom()
+        {
+            yield return LoadMainSceneRoutine();
+
+            NyawangUIManager uiManager = Object.FindFirstObjectByType<NyawangUIManager>();
+            Assert.IsNotNull(uiManager);
+
+            GameObject canvasGo = GameObject.Find("NyawangCanvas");
+            Transform vp = canvasGo.transform.Find("PhoneViewport");
+            Transform arTr = vp.Find("Screen_ARResult");
+            ARResultController arCtrl = arTr.GetComponent<ARResultController>();
+            Assert.IsNotNull(arCtrl);
+
+            CulturalItemData kujang = CulturalDatabase.CreateAll()[0];
+            arCtrl.ShowItem(kujang, true);
+            uiManager.NavigateTo(AppScreen.ARResult, false);
+            yield return null;
+
+            ARStageDragHandler dragHandler = arTr.GetComponentInChildren<ARStageDragHandler>(true);
+            Assert.IsNotNull(dragHandler, "ARStageDragHandler must exist inside Screen_ARResult.");
+            Camera stageCam = FindRequired<Camera>(GameObject.Find("ARPreviewStageRoot").transform, "ARPreviewCamera");
+            EventSystem es = Object.FindFirstObjectByType<EventSystem>();
+
+            // 1. Drag rotates model, releasing automatically resumes auto-rotate
+            float yawBefore = arCtrl.CurrentYaw;
+            PointerEventData p1 = new PointerEventData(es) { pointerId = 1, position = new Vector2(200f, 400f), delta = new Vector2(80f, 0f) };
+            dragHandler.OnPointerDown(p1);
+            dragHandler.OnDrag(p1);
+            float yawAfterDrag = arCtrl.CurrentYaw;
+            Assert.Greater(Mathf.Abs(yawAfterDrag - yawBefore), 15f, "Dragging stage must rotate model yaw.");
+            Assert.IsTrue(arCtrl.IsAutoRotating, "Dragging must not permanently disable auto-rotate.");
+
+            dragHandler.OnPointerUp(p1);
+            yield return new WaitForSecondsRealtime(0.75f);
+            Assert.Greater(arCtrl.CurrentYaw, yawAfterDrag + 2f, "Auto-rotate must resume automatically after pointer release.");
+
+            // 2. PC scroll wheel zoom
+            PointerEventData scrollData = new PointerEventData(es) { scrollDelta = new Vector2(0f, 4f) };
+            dragHandler.OnScroll(scrollData);
+            yield return new WaitForSecondsRealtime(0.25f);
+            float zoomAfterScroll = arCtrl.TargetZoom;
+            Assert.Greater(zoomAfterScroll, 1.25f, "Mouse scroll up must zoom in.");
+            Assert.Less(stageCam.fieldOfView, 30f, "Stage camera FOV must narrow when zooming in.");
+
+            // 3. Mobile 2-finger pinch zoom (must zoom without jumping yaw)
+            float yawBeforePinch = arCtrl.CurrentYaw;
+            PointerEventData touch1 = new PointerEventData(es) { pointerId = 10, position = new Vector2(150f, 400f) };
+            PointerEventData touch2 = new PointerEventData(es) { pointerId = 11, position = new Vector2(250f, 400f) };
+            dragHandler.OnPointerDown(touch1);
+            dragHandler.OnPointerDown(touch2);
+            touch2.position = new Vector2(360f, 400f);
+            touch2.delta = new Vector2(110f, 0f);
+            dragHandler.OnDrag(touch2);
+            dragHandler.OnPointerUp(touch1);
+            dragHandler.OnPointerUp(touch2);
+            yield return null;
+            Assert.Greater(arCtrl.TargetZoom, zoomAfterScroll, "2-finger pinch spread must increase zoom.");
+            Assert.Less(Mathf.Abs(arCtrl.CurrentYaw - yawBeforePinch), 1f, "2-finger pinch must not jump model yaw.");
+
+            // 4. Double-tap resets zoom and FOV back to default
+            PointerEventData tap1 = new PointerEventData(es) { pointerId = 20, position = new Vector2(200f, 400f) };
+            dragHandler.OnPointerDown(tap1);
+            dragHandler.OnPointerUp(tap1);
+            yield return null;
+            dragHandler.OnPointerDown(tap1);
+            dragHandler.OnPointerUp(tap1);
+            yield return null;
+            Assert.AreEqual(1f, arCtrl.TargetZoom, 0.02f, "Double-tap must reset target zoom to 1f.");
+            Assert.AreEqual(34f, stageCam.fieldOfView, 0.25f, "Double-tap must reset camera FOV to 34 deg.");
+        }
     }
 }

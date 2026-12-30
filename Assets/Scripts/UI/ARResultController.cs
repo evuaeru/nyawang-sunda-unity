@@ -13,6 +13,11 @@ namespace NyawangSunda.UI
     {
         public const float CollapsedSheetHeight = 72f;
         public const float ExpandedSheetHeight = 704f;
+        private const float BaseStageFov = 34f;
+        private const float MinZoom = 0.65f;
+        private const float MaxZoom = 2.25f;
+        private const float AutoRotateResumeDelay = 0.35f;
+        private const float AutoRotateRampDuration = 0.45f;
 
         [Header("Backdrops & Header")]
         [SerializeField] private GameObject darkARBackdrop;
@@ -50,6 +55,10 @@ namespace NyawangSunda.UI
 
         private bool _isExpanded;
         private bool _isAutoRotating = true;
+        private bool _isInteracting;
+        private float _resumeAutoRotateAtTime = -10f;
+        private float _targetZoom = 1f;
+        private float _currentZoom = 1f;
         private bool _userHasRotated;
         private bool _isDraggingSheet;
         private float _dragStartY;
@@ -68,6 +77,10 @@ namespace NyawangSunda.UI
         private Coroutine _hintFadeCo;
 
         public bool IsSheetExpanded => _isExpanded;
+        public float CurrentZoom => _currentZoom;
+        public float TargetZoom => _targetZoom;
+        public float CurrentYaw => _yawAngle;
+        public bool IsAutoRotating => _isAutoRotating;
 
         public event Action OnBackRequested;
 
@@ -152,6 +165,9 @@ namespace NyawangSunda.UI
                 if (drag == null) drag = stageRawImage.gameObject.AddComponent<ARStageDragHandler>();
                 drag.OnDragged += HandleStageDragged;
                 drag.OnDoubleTapped += ResetRotation;
+                drag.OnInteractionStart += HandleStageInteractionStart;
+                drag.OnInteractionEnd += HandleStageInteractionEnd;
+                drag.OnZoomDelta += ZoomStage;
             }
         }
 
@@ -182,12 +198,17 @@ namespace NyawangSunda.UI
             _popInCo = null;
             _hintFadeCo = null;
             _pendingPopIn = false;
+            _isInteracting = false;
             if (modelSpinRoot != null) modelSpinRoot.localScale = Vector3.one;
         }
 
         public void ShowItem(CulturalItemData item, bool studioPreviewMode)
         {
             if (item == null) return;
+            _isInteracting = false;
+            _resumeAutoRotateAtTime = -10f;
+            _targetZoom = 1f;
+            _currentZoom = 1f;
             SetPedestalVisible(true);
             ApplyStageCameraPreset(false);
 
@@ -287,19 +308,23 @@ namespace NyawangSunda.UI
                 // Elevated 21-degree downward look makes objects feel planted directly atop the physical card surface.
                 stageCamera.transform.localPosition = new Vector3(0f, 1.48f, -3.45f);
                 stageCamera.transform.localRotation = Quaternion.Euler(21f, 0f, 0f);
-                stageCamera.fieldOfView = 34f;
+                stageCamera.fieldOfView = BaseStageFov;
             }
             else
             {
                 stageCamera.transform.localPosition = new Vector3(0f, 0.56f, -3.50f);
                 stageCamera.transform.localRotation = Quaternion.Euler(7f, 0f, 0f);
-                stageCamera.fieldOfView = 34f;
+                stageCamera.fieldOfView = BaseStageFov;
             }
         }
 
         public void ShowLiveCardModel(CulturalItemData item)
         {
             if (item == null) return;
+            _isInteracting = false;
+            _resumeAutoRotateAtTime = -10f;
+            _targetZoom = 1f;
+            _currentZoom = 1f;
             SetPedestalVisible(false);
             ApplyStageCameraPreset(true);
             ShowCulturalModel(item);
@@ -312,18 +337,34 @@ namespace NyawangSunda.UI
 
         public void StepLiveSpin(float deltaTime)
         {
-            if (_isAutoRotating && modelSpinRoot != null)
+            if (_isAutoRotating && !_isInteracting && modelSpinRoot != null)
             {
-                _yawAngle += 22f * deltaTime;
-                ApplyStageRotation();
+                float sinceRelease = Time.unscaledTime - _resumeAutoRotateAtTime;
+                if (sinceRelease >= 0f)
+                {
+                    float ramp = Mathf.Clamp01(sinceRelease / AutoRotateRampDuration);
+                    _yawAngle += 22f * ramp * deltaTime;
+                    ApplyStageRotation();
+                }
             }
+            ApplyStageZoom(false);
+        }
+
+        public void BeginLiveInteraction()
+        {
+            HandleStageInteractionStart();
+        }
+
+        public void EndLiveInteraction()
+        {
+            HandleStageInteractionEnd();
         }
 
         public void DragLiveModel(Vector2 delta)
         {
             _yawAngle -= delta.x * 0.50f;
             _pitchAngle = Mathf.Clamp(_pitchAngle + delta.y * 0.25f, -25f, 38f);
-            _isAutoRotating = false;
+            _resumeAutoRotateAtTime = Time.unscaledTime + AutoRotateResumeDelay;
             ApplyStageRotation();
         }
 
@@ -460,17 +501,43 @@ namespace NyawangSunda.UI
             _yawAngle = -20f;
             _pitchAngle = 8f;
             _isAutoRotating = true;
+            _isInteracting = false;
+            _resumeAutoRotateAtTime = -10f;
+            _targetZoom = 1f;
+            _currentZoom = 1f;
             if (autoRotateButtonText != null) autoRotateButtonText.text = "Jeda Putar";
             ApplyStageRotation();
+            ApplyStageZoom(true);
+        }
+
+        public void ZoomStage(float zoomDelta)
+        {
+            _targetZoom = Mathf.Clamp(_targetZoom + zoomDelta, MinZoom, MaxZoom);
+            DismissRotateHintIfNeeded();
+        }
+
+        private void HandleStageInteractionStart()
+        {
+            _isInteracting = true;
+        }
+
+        private void HandleStageInteractionEnd()
+        {
+            _isInteracting = false;
+            _resumeAutoRotateAtTime = Time.unscaledTime + AutoRotateResumeDelay;
         }
 
         private void HandleStageDragged(Vector2 delta)
         {
             _yawAngle -= delta.x * 0.50f;
             _pitchAngle = Mathf.Clamp(_pitchAngle + delta.y * 0.25f, -20f, 35f);
-            _isAutoRotating = false;
-            if (autoRotateButtonText != null) autoRotateButtonText.text = "Putar 3D";
+            _resumeAutoRotateAtTime = Time.unscaledTime + AutoRotateResumeDelay;
+            DismissRotateHintIfNeeded();
+            ApplyStageRotation();
+        }
 
+        private void DismissRotateHintIfNeeded()
+        {
             if (!_userHasRotated)
             {
                 _userHasRotated = true;
@@ -480,7 +547,6 @@ namespace NyawangSunda.UI
                     _hintFadeCo = StartCoroutine(FadeOutHintBar());
                 }
             }
-            ApplyStageRotation();
         }
 
         private IEnumerator FadeOutHintBar()
@@ -499,11 +565,18 @@ namespace NyawangSunda.UI
 
         private void Update()
         {
-            if (_isAutoRotating && modelSpinRoot != null)
+            if (_isAutoRotating && !_isInteracting && modelSpinRoot != null)
             {
-                _yawAngle += 24f * Time.unscaledDeltaTime;
-                ApplyStageRotation();
+                float sinceRelease = Time.unscaledTime - _resumeAutoRotateAtTime;
+                if (sinceRelease >= 0f)
+                {
+                    float ramp = Mathf.Clamp01(sinceRelease / AutoRotateRampDuration);
+                    _yawAngle += 24f * ramp * Time.unscaledDeltaTime;
+                    ApplyStageRotation();
+                }
             }
+
+            ApplyStageZoom(false);
 
             if (!_isDraggingSheet && bottomSheetRect != null &&
                 (Mathf.Abs(_currentSheetHeight - _targetSheetHeight) > 0.25f || Mathf.Abs(_sheetHeightVelocity) > 0.5f))
@@ -552,6 +625,26 @@ namespace NyawangSunda.UI
         {
             if (modelSpinRoot == null) return;
             modelSpinRoot.localRotation = Quaternion.Euler(_pitchAngle, _yawAngle, 0f);
+        }
+
+        private void ApplyStageZoom(bool instant)
+        {
+            if (stageCamera == null) return;
+            if (instant)
+            {
+                _currentZoom = _targetZoom;
+            }
+            else if (Mathf.Abs(_currentZoom - _targetZoom) > 0.0005f)
+            {
+                float t = 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime);
+                _currentZoom = Mathf.Lerp(_currentZoom, _targetZoom, t);
+            }
+            else
+            {
+                _currentZoom = _targetZoom;
+            }
+
+            stageCamera.fieldOfView = BaseStageFov / Mathf.Clamp(_currentZoom, MinZoom, MaxZoom);
         }
     }
 }

@@ -216,6 +216,9 @@ namespace NyawangSunda.UI
                 if (drag == null) drag = liveAROverlayRaw.gameObject.AddComponent<ARStageDragHandler>();
                 drag.OnDragged += delta => arResultController?.DragLiveModel(delta);
                 drag.OnDoubleTapped += () => arResultController?.ResetRotation();
+                drag.OnInteractionStart += () => arResultController?.BeginLiveInteraction();
+                drag.OnInteractionEnd += () => arResultController?.EndLiveInteraction();
+                drag.OnZoomDelta += z => arResultController?.ZoomStage(z);
             }
 
             if (viewportFitter == null) viewportFitter = FindFirstObjectByType<ResponsiveViewportFitter>();
