@@ -196,8 +196,8 @@ namespace NyawangSunda.Editor
             ARResultController resultCtrl = BuildARResultScreen(phoneViewport.transform, stageRt, modelSpinRoot, senjataModel, batikModel, rumahModel, out RectTransform arBackRt);
             Camera stageCam = modelSpinRoot.parent != null ? modelSpinRoot.parent.GetComponentInChildren<Camera>(true) : null;
             resultCtrl.ConfigurePedestal(
-                modelSpinRoot.Find("PedestalBase")?.gameObject,
-                modelSpinRoot.Find("PedestalTrim")?.gameObject,
+                null,
+                null,
                 stageCam,
                 modelSpinRoot.Find("ARSummonRing")?.gameObject);
             cameraCtrl.ConfigureLiveAROverlay(liveOverlayRaw, resultCtrl, liveCardBar, liveCardTitleTxt, liveCardDetailBtn, liveCardCloseBtn);
@@ -1774,8 +1774,8 @@ namespace NyawangSunda.Editor
 
             GameObject camGo = new GameObject("ARPreviewCamera");
             camGo.transform.SetParent(stageRoot.transform, false);
-            camGo.transform.localPosition = new Vector3(0f, 0.65f, -3.55f);
-            camGo.transform.localRotation = Quaternion.Euler(8f, 0f, 0f);
+            camGo.transform.localPosition = new Vector3(0f, 0.56f, -3.50f);
+            camGo.transform.localRotation = Quaternion.Euler(7f, 0f, 0f);
             Camera stageCam = camGo.AddComponent<Camera>();
             stageCam.clearFlags = CameraClearFlags.SolidColor;
             stageCam.backgroundColor = new Color(0f, 0f, 0f, 0f);
@@ -1787,8 +1787,6 @@ namespace NyawangSunda.Editor
             spinGo.transform.SetParent(stageRoot.transform, false);
             spinRoot = spinGo.transform;
 
-            CreatePrimitivePart("PedestalBase", spinRoot, PrimitiveType.Cylinder, new Vector3(0f, -0.45f, 0f), new Vector3(1.1f, 0.08f, 1.1f), Vector3.zero, matWood);
-            CreatePrimitivePart("PedestalTrim", spinRoot, PrimitiveType.Cylinder, new Vector3(0f, -0.36f, 0f), new Vector3(0.95f, 0.03f, 0.95f), Vector3.zero, matGold);
             CreateSummonRingObject(spinRoot, shader);
 
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;

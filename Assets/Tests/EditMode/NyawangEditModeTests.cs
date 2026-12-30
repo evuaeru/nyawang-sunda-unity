@@ -221,18 +221,12 @@ namespace NyawangSunda.Tests.EditMode
 
             ARResultController arCtrl = arResultTr.GetComponent<ARResultController>();
             Assert.IsNotNull(arCtrl);
-            GameObject pedBase = GameObject.Find("PedestalBase");
-            GameObject pedTrim = GameObject.Find("PedestalTrim");
-            Assert.IsNotNull(pedBase);
-            Assert.IsNotNull(pedTrim);
+            Assert.IsNull(GameObject.Find("PedestalBase"), "PedestalBase must be removed for clean floating 3D presentation.");
+            Assert.IsNull(GameObject.Find("PedestalTrim"), "PedestalTrim must be removed for clean floating 3D presentation.");
 
             CulturalItemData bedogDemo = new CulturalItemData { id = "bedog", category = CulturalCategory.Senjata, title = "Bedog" };
             arCtrl.ShowLiveCardModel(bedogDemo);
-            Assert.IsFalse(pedBase.activeSelf, "Live 3D card hover must hide turntable PedestalBase.");
-            Assert.IsFalse(pedTrim.activeSelf, "Live 3D card hover must hide turntable PedestalTrim.");
             arCtrl.ShowItem(bedogDemo, true);
-            Assert.IsTrue(pedBase.activeSelf, "ARResult inspect must restore turntable PedestalBase.");
-            Assert.IsTrue(pedTrim.activeSelf, "ARResult inspect must restore turntable PedestalTrim.");
 
             TMP_Text[] allTexts = viewportGo.GetComponentsInChildren<TMP_Text>(true);
             foreach (TMP_Text txt in allTexts)
@@ -571,14 +565,14 @@ namespace NyawangSunda.Tests.EditMode
             Assert.IsNotNull(spinRoot, "ModelSpinRoot must exist.");
             Assert.IsNotNull(camTf, "ARPreviewCamera must exist.");
 
-            GameObject pedestalBase = spinRoot.Find("PedestalBase")?.gameObject;
+            Assert.IsNull(spinRoot.Find("PedestalBase"), "PedestalBase must be removed.");
+            Assert.IsNull(spinRoot.Find("PedestalTrim"), "PedestalTrim must be removed.");
             GameObject summonRing = spinRoot.Find("ARSummonRing")?.gameObject;
-            Assert.IsNotNull(pedestalBase, "PedestalBase must exist.");
             Assert.IsNotNull(summonRing, "ARSummonRing must exist inside ModelSpinRoot.");
             MeshFilter ringMf = summonRing.GetComponent<MeshFilter>();
             Assert.IsNotNull(ringMf?.sharedMesh, "ARSummonRing must hold saved mesh asset.");
             Assert.Greater(ringMf.sharedMesh.vertexCount, 100, "ARSummonRing mesh must contain hollow dual-ring geometry.");
-            Assert.IsFalse(summonRing.activeSelf, "ARSummonRing should start hidden when studio pedestal is active.");
+            Assert.IsFalse(summonRing.activeSelf, "ARSummonRing should start hidden in studio preview mode.");
 
             ARResultController resultCtrl = FindDeepChild(GameObject.Find("PhoneViewport").transform, "Screen_ARResult")?.GetComponent<ARResultController>();
             Assert.IsNotNull(resultCtrl, "ARResultController must exist on Screen_ARResult.");
@@ -594,15 +588,13 @@ namespace NyawangSunda.Tests.EditMode
             };
 
             resultCtrl.ShowLiveCardModel(bedog);
-            Assert.IsFalse(pedestalBase.activeSelf, "PedestalBase must hide in Live AR card summon mode.");
             Assert.IsTrue(summonRing.activeSelf, "ARSummonRing must activate in Live AR card summon mode.");
             Assert.AreEqual(21f, camTf.localEulerAngles.x, 0.25f, "Stage camera must tilt 21 deg downward onto card surface in Live AR mode.");
             Assert.Greater(camTf.localPosition.y, 1.4f, "Stage camera Y must elevate in Live AR mode.");
 
             resultCtrl.ShowItem(bedog, true);
-            Assert.IsTrue(pedestalBase.activeSelf, "PedestalBase must reappear in Studio preview mode.");
             Assert.IsFalse(summonRing.activeSelf, "ARSummonRing must hide in Studio preview mode.");
-            Assert.AreEqual(8f, camTf.localEulerAngles.x, 0.25f, "Stage camera must restore 8 deg showcase angle in Studio mode.");
+            Assert.AreEqual(7f, camTf.localEulerAngles.x, 0.25f, "Stage camera must restore 7 deg showcase angle in Studio mode.");
         }
 
         private static int CountMissingScriptsRecursive(GameObject go)

@@ -269,8 +269,8 @@ namespace NyawangSunda.UI
                 Transform ring = modelSpinRoot.Find("ARSummonRing");
                 if (ring != null) liveSummonRing = ring.gameObject;
             }
-            if (pedestalBase != null) pedestalBase.SetActive(visible);
-            if (pedestalTrim != null) pedestalTrim.SetActive(visible);
+            if (pedestalBase != null) pedestalBase.SetActive(false);
+            if (pedestalTrim != null) pedestalTrim.SetActive(false);
             if (liveSummonRing != null) liveSummonRing.SetActive(!visible);
         }
 
@@ -291,8 +291,8 @@ namespace NyawangSunda.UI
             }
             else
             {
-                stageCamera.transform.localPosition = new Vector3(0f, 0.65f, -3.55f);
-                stageCamera.transform.localRotation = Quaternion.Euler(8f, 0f, 0f);
+                stageCamera.transform.localPosition = new Vector3(0f, 0.56f, -3.50f);
+                stageCamera.transform.localRotation = Quaternion.Euler(7f, 0f, 0f);
                 stageCamera.fieldOfView = 34f;
             }
         }
