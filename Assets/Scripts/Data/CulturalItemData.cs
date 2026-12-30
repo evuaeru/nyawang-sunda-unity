@@ -24,6 +24,7 @@ namespace NyawangSunda.Data
         public Sprite lockedSprite;
         public Sprite unlockedSprite;
         public GameObject modelPrefab;
+        public AnimationClip animationClip;
         public Texture2D markerTexture;
         public Texture2D detailTexture;
     }

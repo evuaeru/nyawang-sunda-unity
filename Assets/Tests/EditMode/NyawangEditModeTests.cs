@@ -252,17 +252,47 @@ namespace NyawangSunda.Tests.EditMode
             {
                 CulturalDatabase.ItemSeed seed = CulturalDatabase.Seeds[i];
                 Assert.IsFalse(string.IsNullOrEmpty(seed.ModelAssetPath), $"Seed {seed.Id} must declare ModelAssetPath.");
+                Assert.That(seed.ModelAssetPath, Does.StartWith("Assets/Models/VirDes_3D/"), $"Seed {seed.Id} must use optimized VirDes 3D FBX.");
                 Assert.IsFalse(string.IsNullOrEmpty(seed.MarkerAssetPath), $"Seed {seed.Id} must declare MarkerAssetPath.");
+
+                string diskPath = Path.GetFullPath(seed.ModelAssetPath);
+                Assert.IsTrue(File.Exists(diskPath), $"FBX file missing on disk: {diskPath}");
+                long fileBytes = new FileInfo(diskPath).Length;
+                Assert.Less(fileBytes, 50L * 1024L * 1024L, $"FBX '{seed.ModelAssetPath}' exceeds 50 MB GitHub-safe budget ({fileBytes / (1024f * 1024f):F1} MB).");
 
                 GameObject fbx = AssetDatabase.LoadAssetAtPath<GameObject>(seed.ModelAssetPath);
                 Assert.IsNotNull(fbx, $"Missing FBX asset at {seed.ModelAssetPath}");
-                MeshFilter[] filters = fbx.GetComponentsInChildren<MeshFilter>(true);
-                int totalVerts = 0;
-                for (int f = 0; f < filters.Length; f++)
-                {
-                    if (filters[f].sharedMesh != null) totalVerts += filters[f].sharedMesh.vertexCount;
-                }
+                int totalVerts = CountRendererVerticesRecursive(fbx);
                 Assert.Greater(totalVerts, 40, $"Imported FBX '{seed.ModelAssetPath}' must contain real mesh geometry.");
+
+                Renderer[] renderers = fbx.GetComponentsInChildren<Renderer>(true);
+                for (int r = 0; r < renderers.Length; r++)
+                {
+                    Material[] mats = renderers[r].sharedMaterials;
+                    for (int m = 0; m < mats.Length; m++)
+                    {
+                        Assert.IsNotNull(mats[m], $"Null material on '{seed.ModelAssetPath}' / '{renderers[r].name}'.");
+                        Assert.IsNotNull(mats[m].shader, $"Null shader on '{mats[m].name}'.");
+                        Assert.AreNotEqual("Hidden/InternalErrorShader", mats[m].shader.name, $"Broken pink shader on '{mats[m].name}'.");
+                    }
+                }
+
+                if (seed.Category == CulturalCategory.Senjata || seed.Category == CulturalCategory.Batik)
+                {
+                    Object[] subAssets = AssetDatabase.LoadAllAssetsAtPath(seed.ModelAssetPath);
+                    AnimationClip foundClip = null;
+                    for (int a = 0; a < subAssets.Length; a++)
+                    {
+                        if (subAssets[a] is AnimationClip clip && !string.IsNullOrEmpty(clip.name) && !clip.name.StartsWith("__preview__"))
+                        {
+                            foundClip = clip;
+                            break;
+                        }
+                    }
+                    Assert.IsNotNull(foundClip, $"Animated model '{seed.ModelAssetPath}' must expose a non-preview AnimationClip.");
+                    Assert.Greater(foundClip.length, 0.5f, $"AnimationClip '{foundClip.name}' on '{seed.Id}' must have length > 0.5s.");
+                    Assert.IsTrue(foundClip.isLooping, $"AnimationClip '{foundClip.name}' on '{seed.Id}' must be configured to loop.");
+                }
 
                 Texture2D marker = AssetDatabase.LoadAssetAtPath<Texture2D>(seed.MarkerAssetPath);
                 Assert.IsNotNull(marker, $"Missing marker PNG at {seed.MarkerAssetPath}");
@@ -277,14 +307,25 @@ namespace NyawangSunda.Tests.EditMode
             {
                 Transform holder = spinRootGo.transform.Find(stageNames[s]);
                 Assert.IsNotNull(holder, $"{stageNames[s]} must exist inside ModelSpinRoot.");
-                MeshFilter[] holderMeshes = holder.GetComponentsInChildren<MeshFilter>(true);
-                int holderVerts = 0;
-                for (int m = 0; m < holderMeshes.Length; m++)
-                {
-                    if (holderMeshes[m].sharedMesh != null) holderVerts += holderMeshes[m].sharedMesh.vertexCount;
-                }
+                int holderVerts = CountRendererVerticesRecursive(holder.gameObject);
                 Assert.Greater(holderVerts, 40, $"{stageNames[s]} must mount imported FBX geometry instead of empty/primitive block.");
             }
+        }
+
+        private static int CountRendererVerticesRecursive(GameObject go)
+        {
+            int total = 0;
+            MeshFilter[] filters = go.GetComponentsInChildren<MeshFilter>(true);
+            for (int i = 0; i < filters.Length; i++)
+            {
+                if (filters[i].sharedMesh != null) total += filters[i].sharedMesh.vertexCount;
+            }
+            SkinnedMeshRenderer[] skinned = go.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (int i = 0; i < skinned.Length; i++)
+            {
+                if (skinned[i].sharedMesh != null) total += skinned[i].sharedMesh.vertexCount;
+            }
+            return total;
         }
 
         [Test]

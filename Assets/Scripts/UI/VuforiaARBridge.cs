@@ -289,7 +289,8 @@ namespace NyawangSunda.UI
                                 0.085f,
                                 0.004f,
                                 ModelStageUtility.GetDefaultShowcaseEuler(item.category),
-                                item.detailTexture);
+                                item.detailTexture,
+                                item.animationClip);
                         }
 
                         target.gameObject.AddComponent<DefaultObserverEventHandler>();

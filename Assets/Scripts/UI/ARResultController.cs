@@ -356,7 +356,8 @@ namespace NyawangSunda.UI
                     ModelStageUtility.GetDefaultStageExtent(item.category),
                     -0.32f,
                     ModelStageUtility.GetDefaultShowcaseEuler(item.category),
-                    item.detailTexture);
+                    item.detailTexture,
+                    item.animationClip);
                 if (modelInstance != null)
                 {
                     _dynamicModels[item.id] = modelInstance;

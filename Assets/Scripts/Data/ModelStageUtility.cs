@@ -14,11 +14,11 @@ namespace NyawangSunda.Data
             switch (category)
             {
                 case CulturalCategory.Senjata:
-                    return new Vector3(0f, -22f, -18f);
+                    return new Vector3(0f, -20f, 0f);
                 case CulturalCategory.Batik:
-                    return new Vector3(0f, 74f, 0f);
+                    return new Vector3(0f, -25f, 0f);
                 case CulturalCategory.RumahAdat:
-                    return new Vector3(0f, -35f, 0f);
+                    return new Vector3(0f, 155f, 0f);
                 default:
                     return Vector3.zero;
             }
@@ -29,13 +29,13 @@ namespace NyawangSunda.Data
             switch (category)
             {
                 case CulturalCategory.Senjata:
-                    return 1.28f;
+                    return 0.95f;
                 case CulturalCategory.Batik:
-                    return 1.18f;
+                    return 1.28f;
                 case CulturalCategory.RumahAdat:
-                    return 1.22f;
+                    return 1.32f;
                 default:
-                    return 1.22f;
+                    return 1.25f;
             }
         }
 
@@ -50,7 +50,8 @@ namespace NyawangSunda.Data
             float targetExtent,
             float baseYOffset,
             Vector3 eulerOffset,
-            Texture2D optionalSwatchTexture = null)
+            Texture2D optionalSwatchTexture = null,
+            AnimationClip animationClip = null)
         {
             if (prefab == null || parent == null)
             {
@@ -82,6 +83,25 @@ namespace NyawangSunda.Data
                 {
                     Object.DestroyImmediate(colliders[i]);
                 }
+            }
+
+            SkinnedMeshRenderer[] skinnedRenderers = raw.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (int i = 0; i < skinnedRenderers.Length; i++)
+            {
+                if (skinnedRenderers[i] != null)
+                {
+                    skinnedRenderers[i].updateWhenOffscreen = true;
+                }
+            }
+
+            if (animationClip != null)
+            {
+                CulturalModelAnimator modelAnimator = raw.GetComponent<CulturalModelAnimator>();
+                if (modelAnimator == null)
+                {
+                    modelAnimator = raw.AddComponent<CulturalModelAnimator>();
+                }
+                modelAnimator.Configure(animationClip);
             }
 
             Renderer[] renderers = raw.GetComponentsInChildren<Renderer>(true);
@@ -134,7 +154,33 @@ namespace NyawangSunda.Data
             {
                 SkinnedMeshRenderer smr = skinned[i];
                 if (smr == null || smr.sharedMesh == null) continue;
-                AccumulateTransformedBounds(containerInv * smr.transform.localToWorldMatrix, smr.sharedMesh.bounds, ref combined, ref hasBounds);
+                Mesh baked = new Mesh();
+                try
+                {
+                    // useScale: true keeps baked vertices in unscaled local space so multiplying by
+                    // smr.transform.localToWorldMatrix below never double-applies Blender's 100x scale.
+                    smr.BakeMesh(baked, true);
+                    Bounds b = baked.bounds;
+                    if (b.size.sqrMagnitude < 1e-6f)
+                    {
+                        b = smr.sharedMesh.bounds;
+                    }
+                    if (b.size.sqrMagnitude >= 1e-6f)
+                    {
+                        AccumulateTransformedBounds(containerInv * smr.transform.localToWorldMatrix, b, ref combined, ref hasBounds);
+                    }
+                }
+                finally
+                {
+                    if (Application.isPlaying)
+                    {
+                        Object.Destroy(baked);
+                    }
+                    else
+                    {
+                        Object.DestroyImmediate(baked);
+                    }
+                }
             }
 
             return hasBounds;

@@ -545,15 +545,19 @@ namespace NyawangSunda.Tests.PlayMode
                 Assert.IsNotNull(spinRootTr);
                 Transform kujangModel = spinRootTr.Find("Model_kujang");
                 Assert.IsNotNull(kujangModel, "Step 2 clicking CatalogCard_0 must spawn real FBX Model_kujang.");
-                Assert.Greater(kujangModel.GetComponentsInChildren<MeshFilter>(true).Length, 0, "Model_kujang must carry FBX MeshFilter.");
+                int kujangMeshCount = kujangModel.GetComponentsInChildren<MeshFilter>(true).Length + kujangModel.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length;
+                Assert.Greater(kujangMeshCount, 0, "Model_kujang must carry FBX MeshFilter or SkinnedMeshRenderer.");
+                CulturalModelAnimator kujangAnim = kujangModel.GetComponentInChildren<CulturalModelAnimator>(true);
+                Assert.IsNotNull(kujangAnim, "Model_kujang must attach CulturalModelAnimator.");
+                Assert.IsTrue(kujangAnim.IsPlaying, "Model_kujang animation PlayableGraph must be playing.");
 
-                var cardCases = new (int cardIndex, string expectedId)[]
+                var cardCases = new (int cardIndex, string expectedId, bool expectAnim)[]
                 {
-                    (1, "bedog"),
-                    (4, "megamendung"),
-                    (5, "merak"),
-                    (9, "jolopong"),
-                    (11, "tagog")
+                    (1, "bedog", true),
+                    (4, "megamendung", true),
+                    (5, "merak", true),
+                    (9, "jolopong", false),
+                    (11, "tagog", false)
                 };
 
                 for (int idx = 0; idx < cardCases.Length; idx++)
@@ -567,7 +571,14 @@ namespace NyawangSunda.Tests.PlayMode
                     Transform modelChild = spinRootTr.Find("Model_" + targetId);
                     Assert.IsNotNull(modelChild, $"ARResult must spawn real FBX Model_{targetId} under ModelSpinRoot.");
                     Assert.IsTrue(modelChild.gameObject.activeSelf, $"Model_{targetId} must be active when inspected.");
-                    Assert.Greater(modelChild.GetComponentsInChildren<MeshFilter>(true).Length, 0, $"Model_{targetId} must contain MeshFilter meshes.");
+                    int childMeshCount = modelChild.GetComponentsInChildren<MeshFilter>(true).Length + modelChild.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length;
+                    Assert.Greater(childMeshCount, 0, $"Model_{targetId} must contain MeshFilter or SkinnedMeshRenderer meshes.");
+                    if (cardCases[idx].expectAnim)
+                    {
+                        CulturalModelAnimator anim = modelChild.GetComponentInChildren<CulturalModelAnimator>(true);
+                        Assert.IsNotNull(anim, $"Model_{targetId} must attach CulturalModelAnimator.");
+                        Assert.IsTrue(anim.IsPlaying, $"Model_{targetId} animation PlayableGraph must be playing.");
+                    }
                 }
 
                 // 5. Rapid navigation stress check

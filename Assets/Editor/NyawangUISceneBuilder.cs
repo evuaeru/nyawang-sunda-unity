@@ -61,6 +61,7 @@ namespace NyawangSunda.Editor
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
             ForceReimportShapeSprites();
             ForceReimportReplacementAssets();
+            VirDesModelAutoImporter.SetupMaterialsAndRemapAll();
             EnsureVuforiaConfiguration();
 
             _fontRegular = ResolveTmpFont();
@@ -285,11 +286,31 @@ namespace NyawangSunda.Editor
                     lockedSprite = LoadSprite(seed.LockedSpriteRelativePath),
                     unlockedSprite = LoadSprite(seed.UnlockedSpriteRelativePath),
                     modelPrefab = string.IsNullOrEmpty(seed.ModelAssetPath) ? null : AssetDatabase.LoadAssetAtPath<GameObject>(seed.ModelAssetPath),
+                    animationClip = string.IsNullOrEmpty(seed.ModelAssetPath) ? null : LoadPrimaryAnimationClip(seed.ModelAssetPath),
                     markerTexture = string.IsNullOrEmpty(seed.MarkerAssetPath) ? null : AssetDatabase.LoadAssetAtPath<Texture2D>(seed.MarkerAssetPath),
                     detailTexture = string.IsNullOrEmpty(seed.DetailTextureAssetPath) ? null : AssetDatabase.LoadAssetAtPath<Texture2D>(seed.DetailTextureAssetPath)
                 });
             }
             return list;
+        }
+
+        private static AnimationClip LoadPrimaryAnimationClip(string modelAssetPath)
+        {
+            if (string.IsNullOrEmpty(modelAssetPath))
+            {
+                return null;
+            }
+            UnityEngine.Object[] assets = AssetDatabase.LoadAllAssetsAtPath(modelAssetPath);
+            for (int i = 0; i < assets.Length; i++)
+            {
+                if (assets[i] is AnimationClip clip &&
+                    !string.IsNullOrEmpty(clip.name) &&
+                    !clip.name.StartsWith("__preview__", StringComparison.OrdinalIgnoreCase))
+                {
+                    return clip;
+                }
+            }
+            return null;
         }
 
         // ------------------------------------------------------------------
@@ -1740,7 +1761,7 @@ namespace NyawangSunda.Editor
             lightGo.transform.rotation = Quaternion.Euler(30f, -35f, 0f);
             Light dirLight = lightGo.AddComponent<Light>();
             dirLight.type = LightType.Directional;
-            dirLight.intensity = 1.3f;
+            dirLight.intensity = 1.05f;
             dirLight.color = new Color(1f, 0.96f, 0.90f);
 
             GameObject fillGo = new GameObject("StageFillLight");
@@ -1748,7 +1769,7 @@ namespace NyawangSunda.Editor
             fillGo.transform.rotation = Quaternion.Euler(-20f, 145f, 0f);
             Light fillLight = fillGo.AddComponent<Light>();
             fillLight.type = LightType.Directional;
-            fillLight.intensity = 0.55f;
+            fillLight.intensity = 0.38f;
             fillLight.color = new Color(0.95f, 0.90f, 0.85f);
 
             GameObject camGo = new GameObject("ARPreviewCamera");
@@ -1770,14 +1791,20 @@ namespace NyawangSunda.Editor
             CreatePrimitivePart("PedestalTrim", spinRoot, PrimitiveType.Cylinder, new Vector3(0f, -0.36f, 0f), new Vector3(0.95f, 0.03f, 0.95f), Vector3.zero, matGold);
             CreateSummonRingObject(spinRoot, shader);
 
-            GameObject kujangFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Replacement_FBX/Senjata/Kujang_Replacement_Dagger2.fbx");
-            GameObject batikFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Replacement_FBX/Batik/Batik_Replacement_Scroll.fbx");
-            Texture2D megaMendungTex = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Models/Replacement_FBX/Batik/Textures/Batik_Tex_MegaMendung.png");
-            GameObject rumahFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Replacement_FBX/RumahAdat/Rumah_Jolopong_Replacement_House1.fbx");
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.62f, 0.60f, 0.56f);
+            RenderSettings.ambientEquatorColor = new Color(0.46f, 0.42f, 0.38f);
+            RenderSettings.ambientGroundColor = new Color(0.24f, 0.20f, 0.17f);
 
-            senjataModel = SpawnCategoryPlaceholder(spinRoot, "Placeholder_Senjata", kujangFbx, CulturalCategory.Senjata, ModelStageUtility.GetDefaultStageExtent(CulturalCategory.Senjata), null, matGold);
-            batikModel = SpawnCategoryPlaceholder(spinRoot, "Placeholder_Batik", batikFbx, CulturalCategory.Batik, ModelStageUtility.GetDefaultStageExtent(CulturalCategory.Batik), megaMendungTex, matWood);
-            rumahModel = SpawnCategoryPlaceholder(spinRoot, "Placeholder_RumahAdat", rumahFbx, CulturalCategory.RumahAdat, ModelStageUtility.GetDefaultStageExtent(CulturalCategory.RumahAdat), null, matWood);
+            GameObject kujangFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/VirDes_3D/Senjata/Kujang_Attack_Sequence.fbx");
+            AnimationClip kujangClip = LoadPrimaryAnimationClip("Assets/Models/VirDes_3D/Senjata/Kujang_Attack_Sequence.fbx");
+            GameObject batikFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/VirDes_3D/Batik/ATBM_TanpaLantai_Megamendung.fbx");
+            AnimationClip batikClip = LoadPrimaryAnimationClip("Assets/Models/VirDes_3D/Batik/ATBM_TanpaLantai_Megamendung.fbx");
+            GameObject rumahFbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/VirDes_3D/RumahAdat/Jolopong_Tanpa_Hiasan.fbx");
+
+            senjataModel = SpawnCategoryPlaceholder(spinRoot, "Placeholder_Senjata", kujangFbx, CulturalCategory.Senjata, ModelStageUtility.GetDefaultStageExtent(CulturalCategory.Senjata), null, matGold, kujangClip);
+            batikModel = SpawnCategoryPlaceholder(spinRoot, "Placeholder_Batik", batikFbx, CulturalCategory.Batik, ModelStageUtility.GetDefaultStageExtent(CulturalCategory.Batik), null, matWood, batikClip);
+            rumahModel = SpawnCategoryPlaceholder(spinRoot, "Placeholder_RumahAdat", rumahFbx, CulturalCategory.RumahAdat, ModelStageUtility.GetDefaultStageExtent(CulturalCategory.RumahAdat), null, matWood, null);
         }
 
         private static GameObject SpawnCategoryPlaceholder(
@@ -1787,7 +1814,8 @@ namespace NyawangSunda.Editor
             CulturalCategory category,
             float targetExtent,
             Texture2D optionalSwatch,
-            Material fallbackMat)
+            Material fallbackMat,
+            AnimationClip animationClip = null)
         {
             if (fbxPrefab != null)
             {
@@ -1798,7 +1826,8 @@ namespace NyawangSunda.Editor
                     targetExtent,
                     -0.32f,
                     ModelStageUtility.GetDefaultShowcaseEuler(category),
-                    optionalSwatch);
+                    optionalSwatch,
+                    animationClip);
                 if (spawned != null)
                 {
                     return spawned;
