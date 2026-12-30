@@ -288,10 +288,15 @@ namespace NyawangSunda.Tests.EditMode
                     Assert.IsTrue(foundClip.isLooping, $"AnimationClip '{foundClip.name}' on '{seed.Id}' must be configured to loop.");
                 }
 
+                Assert.IsTrue(seed.MarkerAssetPath.EndsWith("_new_png.png", System.StringComparison.OrdinalIgnoreCase),
+                    $"Seed {seed.Id} must point to Radit's new card marker PNG ({seed.MarkerAssetPath}).");
                 Texture2D marker = AssetDatabase.LoadAssetAtPath<Texture2D>(seed.MarkerAssetPath);
                 Assert.IsNotNull(marker, $"Missing marker PNG at {seed.MarkerAssetPath}");
                 Assert.IsTrue(marker.isReadable, $"Marker texture '{seed.MarkerAssetPath}' must have Read/Write enabled for Vuforia.");
+                Assert.IsTrue(marker.format == TextureFormat.RGB24 || marker.format == TextureFormat.RGBA32,
+                    $"Marker texture '{seed.MarkerAssetPath}' must be uncompressed RGB24/RGBA32 for Vuforia CreateImageTarget (got {marker.format}).");
                 Assert.GreaterOrEqual(marker.width, 512, $"Marker texture '{seed.MarkerAssetPath}' must be high resolution.");
+                Assert.LessOrEqual(marker.height, 1024, $"Marker texture '{seed.MarkerAssetPath}' must be capped <= 1024px for mobile/Vuforia memory safety (got {marker.width}x{marker.height}).");
             }
 
             GameObject spinRootGo = GameObject.Find("ModelSpinRoot");
@@ -462,7 +467,7 @@ namespace NyawangSunda.Tests.EditMode
 
             void RenderCardFrame(Vector2 cardCenterContainer, float cardHeightContainer, float rollDeg)
             {
-                float cardWidthContainer = cardHeightContainer * (900f / 1260f);
+                float cardWidthContainer = cardHeightContainer * (1488f / 2079f);
                 float rad = rollDeg * Mathf.Deg2Rad;
                 float cosR = Mathf.Cos(rad);
                 float sinR = Mathf.Sin(rad);

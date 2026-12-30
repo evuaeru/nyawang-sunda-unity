@@ -30,10 +30,10 @@ namespace NyawangSunda.UI
 
         // Strictly interior region inside the circular cultural medallion (excludes outer circle boundary
         // so slight alignment offsets don't flip high-contrast ring edges negative).
-        private const float CoreUMin = 0.29f;
-        private const float CoreUMax = 0.71f;
-        private const float CoreVMin = 0.49f;
-        private const float CoreVMax = 0.77f;
+        private const float CoreUMin = 0.16f;
+        private const float CoreUMax = 0.84f;
+        private const float CoreVMin = 0.46f;
+        private const float CoreVMax = 0.85f;
 
         private sealed class CardTemplate
         {
@@ -148,7 +148,7 @@ namespace NyawangSunda.UI
             float retW = Mathf.Max(80f, reticleBounds.size.x);
             float retH = Mathf.Max(80f, reticleBounds.size.y);
 
-            const float aspect = 900f / 1260f;
+            const float aspect = 1488f / 2079f;
             float[] scaleFactors = { 0.82f, 1.00f, 1.18f, 1.32f, 1.50f, 1.70f };
             float[] shiftsX = { -0.15f, 0f, 0.15f };
             float[] shiftsY = { -0.32f, -0.22f, -0.11f, 0.02f, 0.15f };
@@ -341,7 +341,7 @@ namespace NyawangSunda.UI
             }
 
             Rect containerRect = containerRt.rect;
-            const float aspect = 900f / 1260f;
+            const float aspect = 1488f / 2079f;
             float baseH = Mathf.Clamp(prevHeight, 120f, 650f);
 
             // Step 1: Local translation + scale neighborhood rotated by previous roll (handles rapid hand movement across entire frame).

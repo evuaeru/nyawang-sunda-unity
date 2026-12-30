@@ -188,6 +188,7 @@ namespace NyawangSunda.UI
             {
                 // Safe cleanup
             }
+            ClearRuntimeTargets();
             _targetsCreated = false;
         }
 
@@ -245,7 +246,12 @@ namespace NyawangSunda.UI
                 try
                 {
                     Texture2D readableTex;
-                    if (item.markerTexture != null && item.markerTexture.isReadable)
+                    bool markerReadyForVuforia = item.markerTexture != null
+                        && item.markerTexture.isReadable
+                        && (item.markerTexture.format == TextureFormat.RGB24 || item.markerTexture.format == TextureFormat.RGBA32)
+                        && item.markerTexture.width <= 1024
+                        && item.markerTexture.height <= 1024;
+                    if (markerReadyForVuforia)
                     {
                         readableTex = item.markerTexture;
                     }
@@ -303,6 +309,8 @@ namespace NyawangSunda.UI
                     Debug.LogWarning($"[VuforiaARBridge] Skip target {item.id}: {ex.Message}");
                 }
             }
+
+            Debug.Log($"[VuforiaARBridge] Registered {_observerToItem.Count}/{_catalogItems.Count} Vuforia ImageTargets.");
         }
 
         private void HandleTargetStatusChanged(ObserverBehaviour behaviour, TargetStatus status)
@@ -352,9 +360,10 @@ namespace NyawangSunda.UI
         private static Texture2D ExtractReadableSubTexture(Texture2D src, Rect r)
         {
             if (src == null) return null;
-            int w = Mathf.Min(1024, Mathf.RoundToInt(r.width));
-            int h = Mathf.Min(1024, Mathf.RoundToInt(r.height));
-            if (w <= 8 || h <= 8 || src.width <= 0 || src.height <= 0) return null;
+            float downScale = Mathf.Min(1f, 1024f / Mathf.Max(1f, Mathf.Max(r.width, r.height)));
+            int w = Mathf.Max(16, Mathf.RoundToInt(r.width * downScale));
+            int h = Mathf.Max(16, Mathf.RoundToInt(r.height * downScale));
+            if (src.width <= 0 || src.height <= 0) return null;
 
             RenderTexture tmp = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
             RenderTexture prev = RenderTexture.active;
@@ -363,7 +372,7 @@ namespace NyawangSunda.UI
             Graphics.Blit(src, tmp, scale, offset);
             RenderTexture.active = tmp;
 
-            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGB24, false);
             tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
             tex.Apply();
 

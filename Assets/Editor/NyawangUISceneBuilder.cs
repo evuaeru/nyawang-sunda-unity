@@ -2131,13 +2131,23 @@ namespace NyawangSunda.Editor
 
             if (Directory.Exists("Assets/Markers_Printable"))
             {
-                string[] markers = Directory.GetFiles("Assets/Markers_Printable", "Marker_*.png", SearchOption.TopDirectoryOnly);
-                for (int i = 0; i < markers.Length; i++)
+                string[] allPngs = Directory.GetFiles("Assets/Markers_Printable", "*.png", SearchOption.TopDirectoryOnly);
+                for (int i = 0; i < allPngs.Length; i++)
                 {
-                    string p = markers[i].Replace('\\', '/');
+                    string fileName = Path.GetFileName(allPngs[i]);
+                    if (!fileName.StartsWith("marker_", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    string p = allPngs[i].Replace('\\', '/');
                     if (AssetImporter.GetAtPath(p) is TextureImporter ti)
                     {
-                        if (!ti.isReadable || ti.textureType != TextureImporterType.Default || ti.textureCompression != TextureImporterCompression.Uncompressed)
+                        TextureImporterPlatformSettings androidPs = ti.GetPlatformTextureSettings("Android");
+                        bool androidOk = androidPs != null && androidPs.overridden && androidPs.maxTextureSize == 1024
+                            && androidPs.format == TextureImporterFormat.RGB24
+                            && androidPs.textureCompression == TextureImporterCompression.Uncompressed;
+
+                        if (!ti.isReadable || ti.textureType != TextureImporterType.Default
+                            || ti.textureCompression != TextureImporterCompression.Uncompressed
+                            || ti.maxTextureSize != 1024 || !androidOk)
                         {
                             AssetDatabase.ImportAsset(p, ImportAssetOptions.ForceUpdate);
                             changed = true;
