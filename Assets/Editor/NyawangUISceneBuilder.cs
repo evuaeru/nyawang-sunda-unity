@@ -1059,6 +1059,63 @@ namespace NyawangSunda.Editor
             Image flashImg = flashGo.GetComponent<Image>();
             flashImg.raycastTarget = false;
 
+            // Captured AR Photo Preview Modal (shows real camera photo + 3D model, auto-saved to Pictures/Gallery)
+            GameObject photoModal = CreatePanel("PhotoCaptureOverlay", root.transform, new Color32(0x10, 0x0B, 0x09, 0xEC));
+            StretchFull(photoModal.GetComponent<RectTransform>());
+
+            GameObject photoCard = CreateShapePanel("PhotoPreviewCard", photoModal.transform, ShapeRounded20, new Color32(0x1F, 0x16, 0x13, 0xFF));
+            RectTransform pcRt = photoCard.GetComponent<RectTransform>();
+            pcRt.anchorMin = new Vector2(0.06f, 0.14f);
+            pcRt.anchorMax = new Vector2(0.94f, 0.89f);
+            pcRt.offsetMin = Vector2.zero;
+            pcRt.offsetMax = Vector2.zero;
+
+            GameObject previewRawGo = new GameObject("PhotoPreviewImage", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
+            previewRawGo.transform.SetParent(photoCard.transform, false);
+            RectTransform prRt = previewRawGo.GetComponent<RectTransform>();
+            prRt.anchorMin = new Vector2(0f, 0.14f);
+            prRt.anchorMax = new Vector2(1f, 0.91f);
+            prRt.offsetMin = new Vector2(12f, 8f);
+            prRt.offsetMax = new Vector2(-12f, -8f);
+            RawImage photoPreviewRaw = previewRawGo.GetComponent<RawImage>();
+            photoPreviewRaw.raycastTarget = false;
+            AspectRatioFitter photoAspect = previewRawGo.GetComponent<AspectRatioFitter>();
+            photoAspect.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+            photoAspect.aspectRatio = 412f / 917f;
+
+            GameObject photoCapGo = CreateText("PhotoCaptionText", photoCard.transform, "Foto AR • Nyawang Sunda", 14f, FontStyles.Bold, GoldAccent, TextAlignmentOptions.Left);
+            SetTopLeftRect(photoCapGo.GetComponent<RectTransform>(), 16f, 12f, 280f, 22f);
+
+            Button btnClosePhoto = CreateSpriteButton("Btn_Photo_Close", photoCard.transform, LoadSprite("00_Shared/Buttons/Btn_Close.png"), true);
+            SetTopRightRect(btnClosePhoto.GetComponent<RectTransform>(), 14f, 12f, 26f, 26f);
+
+            GameObject photoPathGo = CreateText("PhotoSavedPathText", photoCard.transform, "Foto tersimpan", 10.5f, FontStyles.Normal, new Color(1f, 1f, 1f, 0.82f), TextAlignmentOptions.Center);
+            RectTransform ppRt = photoPathGo.GetComponent<RectTransform>();
+            ppRt.anchorMin = new Vector2(0f, 0.08f);
+            ppRt.anchorMax = new Vector2(1f, 0.14f);
+            ppRt.offsetMin = new Vector2(14f, 0f);
+            ppRt.offsetMax = new Vector2(-14f, 0f);
+
+            GameObject photoBtnRow = new GameObject("PhotoActionButtons", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            photoBtnRow.transform.SetParent(photoCard.transform, false);
+            RectTransform pbrRt = photoBtnRow.GetComponent<RectTransform>();
+            pbrRt.anchorMin = new Vector2(0f, 0f);
+            pbrRt.anchorMax = new Vector2(1f, 0.08f);
+            pbrRt.offsetMin = new Vector2(12f, 10f);
+            pbrRt.offsetMax = new Vector2(-12f, -4f);
+            HorizontalLayoutGroup pHlg = photoBtnRow.GetComponent<HorizontalLayoutGroup>();
+            pHlg.spacing = 8f;
+            pHlg.childControlWidth = true;
+            pHlg.childControlHeight = true;
+            pHlg.childForceExpandWidth = true;
+            pHlg.childForceExpandHeight = true;
+
+            Button btnRetakePhoto = CreateShapeButton("Btn_Photo_Retake", photoBtnRow.transform, ShapeCapsule, "Foto Lagi", 11.5f, Color.white, new Color32(0x3D, 0x30, 0x2B, 0xFF));
+            Button btnSharePhoto = CreateShapeButton("Btn_Photo_Share", photoBtnRow.transform, ShapeCapsule, "Buka Folder", 11.5f, BrownDark, PillSand);
+            Button btnInfoPhoto = CreateShapeButton("Btn_Photo_Info", photoBtnRow.transform, ShapeCapsule, "Info 3D", 11.5f, Color.white, Terracotta);
+
+            photoModal.SetActive(false);
+
             ctrl.Configure(
                 rawCamGo.GetComponent<RawImage>(),
                 fallbackBg,
@@ -1077,6 +1134,17 @@ namespace NyawangSunda.Editor
             ctrl.ConfigureAdaptiveControls(viewportFitter, hintPillRt, btnOrientation, orientLabel, btnRotate90);
             ctrl.ConfigureMirrorControl(btnMirror, mirrorLabel);
             ctrl.ConfigureCameraHintBanner(notifCamHintRt);
+            ctrl.ConfigurePhotoCaptureOverlay(
+                photoModal,
+                photoPreviewRaw,
+                photoCapGo.GetComponent<TMP_Text>(),
+                photoPathGo.GetComponent<TMP_Text>(),
+                btnRetakePhoto,
+                btnClosePhoto,
+                btnSharePhoto,
+                btnSharePhoto.GetComponentInChildren<TMP_Text>(),
+                btnInfoPhoto,
+                photoAspect);
 
             return ctrl;
         }

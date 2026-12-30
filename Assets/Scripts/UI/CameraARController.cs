@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using NyawangSunda.Data;
 using TMPro;
 using UnityEngine;
@@ -48,6 +49,18 @@ namespace NyawangSunda.UI
         [SerializeField] private Button liveDetailButton;
         [SerializeField] private Button liveCloseButton;
 
+        [Header("AR Photo Capture Overlay")]
+        [SerializeField] private GameObject photoOverlayRoot;
+        [SerializeField] private RawImage photoPreviewRaw;
+        [SerializeField] private TMP_Text photoCaptionText;
+        [SerializeField] private TMP_Text photoSavedPathText;
+        [SerializeField] private Button photoRetakeButton;
+        [SerializeField] private Button photoCloseButton;
+        [SerializeField] private Button photoShareButton;
+        [SerializeField] private TMP_Text photoShareLabel;
+        [SerializeField] private Button photoInfoButton;
+        [SerializeField] private AspectRatioFitter photoPreviewAspectFitter;
+
         private readonly List<CulturalItemData> _items = new List<CulturalItemData>();
         private readonly List<Button> _spawnedDrawerButtons = new List<Button>();
         private readonly List<int> _orderedNativeIndices = new List<int>();
@@ -79,6 +92,12 @@ namespace NyawangSunda.UI
         private CulturalItemData _recentLiveItem;
         private float _recentLiveSeenTime;
         private float _lastLiveTrackSeenTime;
+        private Texture2D _capturedPhotoTex;
+        private CulturalItemData _capturedPhotoItem;
+        private string _lastSavedPhotoPath = string.Empty;
+        private string _lastSavedPhotoUri = string.Empty;
+        private bool _isCapturingPhoto;
+        private readonly Vector3[] _captureCornersScratch = new Vector3[4];
         private Vector2 _trackedCardCenter;
         private float _trackedCardHeight = 260f;
         private float _trackedCardRoll;
@@ -112,6 +131,10 @@ namespace NyawangSunda.UI
         public bool PreferFrontCamera => _preferFrontCamera;
         public int ActiveCameraCursor => _activeCameraCursor;
         public int ManualRotationOffsetDegrees => _manualRotateOffsetQuarterTurns * 90;
+        public bool IsPhotoPreviewOpen => photoOverlayRoot != null && photoOverlayRoot.activeSelf;
+        public bool IsCapturingPhoto => _isCapturingPhoto;
+        public string LastSavedPhotoPath => _lastSavedPhotoPath;
+        public CulturalItemData LastCapturedPhotoItem => _capturedPhotoItem;
 
         public event Action OnBackRequested;
         public event Action<CulturalItemData> OnCardScanned;
@@ -195,6 +218,30 @@ namespace NyawangSunda.UI
             liveCloseButton = closeBtn;
         }
 
+        public void ConfigurePhotoCaptureOverlay(
+            GameObject overlayRoot,
+            RawImage previewRaw,
+            TMP_Text captionTxt,
+            TMP_Text pathTxt,
+            Button retakeBtn,
+            Button closeBtn,
+            Button shareBtn,
+            TMP_Text shareLbl,
+            Button infoBtn,
+            AspectRatioFitter previewAspect)
+        {
+            photoOverlayRoot = overlayRoot;
+            photoPreviewRaw = previewRaw;
+            photoCaptionText = captionTxt;
+            photoSavedPathText = pathTxt;
+            photoRetakeButton = retakeBtn;
+            photoCloseButton = closeBtn;
+            photoShareButton = shareBtn;
+            photoShareLabel = shareLbl;
+            photoInfoButton = infoBtn;
+            photoPreviewAspectFitter = previewAspect;
+        }
+
         public void ConfigureARIntegration(Image rootBgImage, VuforiaARBridge bridge)
         {
             screenBackgroundImage = rootBgImage;
@@ -216,6 +263,10 @@ namespace NyawangSunda.UI
             if (simDrawerCloseButton != null) simDrawerCloseButton.onClick.AddListener(() => SetDrawerOpen(false));
             if (liveDetailButton != null) liveDetailButton.onClick.AddListener(HandleLiveDetailClicked);
             if (liveCloseButton != null) liveCloseButton.onClick.AddListener(HandleLiveCloseClicked);
+            if (photoRetakeButton != null) photoRetakeButton.onClick.AddListener(ClearPhotoPreview);
+            if (photoCloseButton != null) photoCloseButton.onClick.AddListener(ClearPhotoPreview);
+            if (photoShareButton != null) photoShareButton.onClick.AddListener(HandleShareOrOpenPhoto);
+            if (photoInfoButton != null) photoInfoButton.onClick.AddListener(HandlePhotoInfoClicked);
 
             if (liveAROverlayRaw != null)
             {
@@ -259,6 +310,7 @@ namespace NyawangSunda.UI
             }
 
             StopWebcam();
+            ReleaseCapturedPhotoTexture();
             if (_nativeCamera != null)
             {
                 _nativeCamera.Dispose();
@@ -269,6 +321,7 @@ namespace NyawangSunda.UI
         private void OnApplicationQuit()
         {
             StopWebcam();
+            ReleaseCapturedPhotoTexture();
             if (_nativeCamera != null)
             {
                 _nativeCamera.Dispose();
@@ -279,6 +332,7 @@ namespace NyawangSunda.UI
         private void OnEnable()
         {
             _isScanning = false;
+            _isCapturingPhoto = false;
             _usingWebcam = false;
             _usingNativeDirectShow = false;
             _usingVuforia = false;
@@ -294,6 +348,7 @@ namespace NyawangSunda.UI
             _recentLiveItem = null;
             _lastFallbackScanTime = 0f;
             _nextMarkerScanTime = Time.unscaledTime + 0.35f;
+            ClearPhotoPreview();
             ClearLiveAROverlay();
             if (reticleImage != null) reticleImage.color = Color.white;
             SetDrawerOpen(false, true);
@@ -340,7 +395,9 @@ namespace NyawangSunda.UI
             _drawerCo = null;
             _flipSpinCo = null;
             _isScanning = false;
+            _isCapturingPhoto = false;
             _recentLiveItem = null;
+            ClearPhotoPreview();
             ClearLiveAROverlay();
             StopWebcam();
             if (vuforiaBridge != null) vuforiaBridge.DeactivateAR();
@@ -1979,13 +2036,21 @@ namespace NyawangSunda.UI
 
         private void HandleShutterClicked()
         {
-            if (_isScanning || _items.Count == 0) return;
+            if (_isScanning || _isCapturingPhoto || _items.Count == 0) return;
 
             CulturalItemData liveTarget = _activeLiveItem;
             if (liveTarget == null && _recentLiveItem != null && (Time.unscaledTime - _recentLiveSeenTime) <= 1.2f)
             {
                 liveTarget = _recentLiveItem;
             }
+
+            bool hasLiveCameraFeed = _usingVuforia || _usingWebcam || _usingNativeDirectShow;
+            if (hasLiveCameraFeed && photoOverlayRoot != null && gameObject.activeInHierarchy)
+            {
+                StartCoroutine(CaptureAndShowARPhotoRoutine(liveTarget));
+                return;
+            }
+
             if (liveTarget != null)
             {
                 _recentLiveItem = null;
@@ -2162,6 +2227,315 @@ namespace NyawangSunda.UI
             }
             _isScanning = false;
             OnCardScanned?.Invoke(item);
+        }
+
+        private IEnumerator CaptureAndShowARPhotoRoutine(CulturalItemData capturedCard)
+        {
+            _isCapturingPhoto = true;
+            SetDrawerOpen(false, true);
+
+            if (capturedCard != null)
+            {
+                OnCardUnlockedSilent?.Invoke(capturedCard);
+            }
+
+            bool prevHintPillActive = hintPillRect != null && hintPillRect.gameObject.activeSelf;
+            bool prevNotifBannerActive = notifBarCameraHintRect != null && notifBarCameraHintRect.gameObject.activeSelf;
+            bool prevActionBarActive = liveCardActionBar != null && liveCardActionBar.activeSelf;
+
+            SetCameraHudActiveForCapture(false);
+            if (hintPillRect != null) hintPillRect.gameObject.SetActive(false);
+            if (notifBarCameraHintRect != null) notifBarCameraHintRect.gameObject.SetActive(false);
+            if (liveCardActionBar != null) liveCardActionBar.SetActive(false);
+
+            if (Application.isBatchMode)
+            {
+                yield return null;
+            }
+            else
+            {
+                yield return new WaitForEndOfFrame();
+            }
+
+            Texture2D capturedTex = CapturePhoneViewportTexture();
+
+            SetCameraHudActiveForCapture(true);
+            if (hintPillRect != null) hintPillRect.gameObject.SetActive(prevHintPillActive);
+            if (notifBarCameraHintRect != null) notifBarCameraHintRect.gameObject.SetActive(prevNotifBannerActive);
+            if (liveCardActionBar != null) liveCardActionBar.SetActive(prevActionBarActive);
+
+            string cardSlug = capturedCard != null ? capturedCard.id : "nyawang";
+            string fileName = $"NyawangSunda_{cardSlug}_{DateTime.Now:yyyyMMdd_HHmmss}.png";
+            SaveCapturedPhoto(capturedTex, fileName, out string savedPath, out string savedUri, out string displayLocation);
+
+            ReleaseCapturedPhotoTexture();
+            _capturedPhotoTex = capturedTex;
+            _capturedPhotoItem = capturedCard;
+            _lastSavedPhotoPath = savedPath;
+            _lastSavedPhotoUri = savedUri;
+
+            ShowCapturedPhotoOverlay(capturedTex, capturedCard, displayLocation);
+
+            if (shutterFlashImage != null)
+            {
+                Color c = shutterFlashImage.color;
+                c.a = 0.72f;
+                shutterFlashImage.color = c;
+                float t = 0f;
+                while (t < 0.22f)
+                {
+                    t += Time.unscaledDeltaTime;
+                    c.a = Mathf.Lerp(0.72f, 0f, t / 0.22f);
+                    shutterFlashImage.color = c;
+                    yield return null;
+                }
+                c.a = 0f;
+                shutterFlashImage.color = c;
+            }
+
+            _isCapturingPhoto = false;
+        }
+
+        private void SetCameraHudActiveForCapture(bool visible)
+        {
+            if (backButton != null) backButton.gameObject.SetActive(visible);
+            if (shutterButton != null) shutterButton.gameObject.SetActive(visible);
+            if (utilityButton != null) utilityButton.gameObject.SetActive(visible);
+            if (reticleImage != null) reticleImage.gameObject.SetActive(visible);
+            if (simDrawerToggleButton != null) simDrawerToggleButton.gameObject.SetActive(visible);
+            if (orientationModeButton != null) orientationModeButton.gameObject.SetActive(visible);
+            if (rotateCorrectionButton != null) rotateCorrectionButton.gameObject.SetActive(visible);
+            if (mirrorToggleButton != null) mirrorToggleButton.gameObject.SetActive(visible);
+        }
+
+        private Texture2D CapturePhoneViewportTexture()
+        {
+            if (_containerRt == null) _containerRt = GetComponent<RectTransform>();
+            _containerRt.GetWorldCorners(_captureCornersScratch);
+
+            int screenW = Mathf.Max(1, Screen.width);
+            int screenH = Mathf.Max(1, Screen.height);
+            int xMin = Mathf.Clamp(Mathf.CeilToInt(_captureCornersScratch[0].x), 0, screenW - 1);
+            int yMin = Mathf.Clamp(Mathf.CeilToInt(_captureCornersScratch[0].y), 0, screenH - 1);
+            int xMax = Mathf.Clamp(Mathf.FloorToInt(_captureCornersScratch[2].x), xMin + 1, screenW);
+            int yMax = Mathf.Clamp(Mathf.FloorToInt(_captureCornersScratch[2].y), yMin + 1, screenH);
+            int cropW = Mathf.Max(1, xMax - xMin);
+            int cropH = Mathf.Max(1, yMax - yMin);
+
+            Texture2D tex = new Texture2D(cropW, cropH, TextureFormat.RGB24, false);
+            try
+            {
+                tex.ReadPixels(new Rect(xMin, yMin, cropW, cropH), 0, 0);
+                tex.Apply(false, false);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[CameraARController] ReadPixels fallback: " + ex.Message);
+            }
+            return tex;
+        }
+
+        private static void SaveCapturedPhoto(
+            Texture2D tex,
+            string fileName,
+            out string savedPath,
+            out string savedUri,
+            out string displayLocation)
+        {
+            savedPath = string.Empty;
+            savedUri = string.Empty;
+            displayLocation = string.Empty;
+            if (tex == null) return;
+
+            byte[] pngBytes = tex.EncodeToPNG();
+            if (pngBytes == null || pngBytes.Length == 0) return;
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (TrySavePhotoToAndroidGallery(pngBytes, fileName, out savedPath, out savedUri))
+            {
+                displayLocation = "Tersimpan di Galeri (Pictures/NyawangSunda)";
+                return;
+            }
+#endif
+            string picturesRoot = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+            string baseDir = !string.IsNullOrEmpty(picturesRoot)
+                ? Path.Combine(picturesRoot, "NyawangSunda_AR")
+                : Path.Combine(Application.persistentDataPath, "NyawangSunda_AR");
+            Directory.CreateDirectory(baseDir);
+            savedPath = Path.Combine(baseDir, fileName);
+            File.WriteAllBytes(savedPath, pngBytes);
+            displayLocation = $"Tersimpan: Pictures/NyawangSunda_AR/{fileName}";
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static bool TrySavePhotoToAndroidGallery(byte[] pngBytes, string fileName, out string savedPath, out string savedUri)
+        {
+            savedPath = string.Empty;
+            savedUri = string.Empty;
+            try
+            {
+                using (AndroidJavaClass unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (AndroidJavaObject activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (AndroidJavaObject resolver = activity.Call<AndroidJavaObject>("getContentResolver"))
+                using (AndroidJavaClass mediaImages = new AndroidJavaClass("android.provider.MediaStore$Images$Media"))
+                using (AndroidJavaObject externalUri = mediaImages.GetStatic<AndroidJavaObject>("EXTERNAL_CONTENT_URI"))
+                using (AndroidJavaObject values = new AndroidJavaObject("android.content.ContentValues"))
+                {
+                    values.Call("put", "_display_name", fileName);
+                    values.Call("put", "mime_type", "image/png");
+                    values.Call("put", "relative_path", "Pictures/NyawangSunda");
+
+                    using (AndroidJavaObject uri = resolver.Call<AndroidJavaObject>("insert", externalUri, values))
+                    {
+                        if (uri != null)
+                        {
+                            using (AndroidJavaObject stream = resolver.Call<AndroidJavaObject>("openOutputStream", uri))
+                            {
+                                stream.Call("write", pngBytes);
+                                stream.Call("flush");
+                            }
+                            savedUri = uri.Call<string>("toString") ?? string.Empty;
+                            savedPath = Path.Combine("Pictures/NyawangSunda", fileName);
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[CameraARController] MediaStore save fallback: " + ex.Message);
+            }
+
+            try
+            {
+                string fallbackDir = Path.Combine(Application.persistentDataPath, "NyawangSunda_AR");
+                Directory.CreateDirectory(fallbackDir);
+                savedPath = Path.Combine(fallbackDir, fileName);
+                File.WriteAllBytes(savedPath, pngBytes);
+                using (AndroidJavaClass unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (AndroidJavaObject activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (AndroidJavaClass scanner = new AndroidJavaClass("android.media.MediaScannerConnection"))
+                {
+                    scanner.CallStatic("scanFile", activity, new[] { savedPath }, new[] { "image/png" }, null);
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+#endif
+
+        private void ShowCapturedPhotoOverlay(Texture2D tex, CulturalItemData item, string displayLocation)
+        {
+            if (photoOverlayRoot == null) return;
+            if (photoPreviewRaw != null)
+            {
+                photoPreviewRaw.texture = tex;
+            }
+            if (photoPreviewAspectFitter != null && tex != null && tex.height > 0)
+            {
+                photoPreviewAspectFitter.aspectRatio = tex.width / (float)tex.height;
+            }
+            if (photoCaptionText != null)
+            {
+                photoCaptionText.text = item != null ? $"Foto AR • {item.title}" : "Foto AR • Nyawang Sunda";
+            }
+            if (photoSavedPathText != null)
+            {
+                photoSavedPathText.text = string.IsNullOrEmpty(displayLocation)
+                    ? "Foto berhasil disimpan"
+                    : displayLocation;
+            }
+            if (photoShareLabel != null)
+            {
+                photoShareLabel.text = Application.isMobilePlatform && !Application.isEditor ? "Bagikan" : "Buka Folder";
+            }
+            if (photoShareButton != null)
+            {
+                bool canShareOrOpen = !string.IsNullOrEmpty(_lastSavedPhotoUri) || !string.IsNullOrEmpty(_lastSavedPhotoPath);
+                photoShareButton.gameObject.SetActive(canShareOrOpen);
+            }
+            if (photoInfoButton != null)
+            {
+                photoInfoButton.gameObject.SetActive(item != null);
+            }
+            photoOverlayRoot.SetActive(true);
+        }
+
+        public void ClearPhotoPreview()
+        {
+            if (photoPreviewRaw != null)
+            {
+                photoPreviewRaw.texture = null;
+            }
+            if (photoOverlayRoot != null)
+            {
+                photoOverlayRoot.SetActive(false);
+            }
+            _capturedPhotoItem = null;
+            ReleaseCapturedPhotoTexture();
+        }
+
+        private void ReleaseCapturedPhotoTexture()
+        {
+            if (_capturedPhotoTex != null)
+            {
+                Destroy(_capturedPhotoTex);
+                _capturedPhotoTex = null;
+            }
+        }
+
+        private void HandlePhotoInfoClicked()
+        {
+            if (_capturedPhotoItem == null) return;
+            CulturalItemData target = _capturedPhotoItem;
+            ClearPhotoPreview();
+            ClearLiveAROverlay();
+            OnCardScanned?.Invoke(target);
+        }
+
+        private void HandleShareOrOpenPhoto()
+        {
+            if (Application.isBatchMode) return;
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!string.IsNullOrEmpty(_lastSavedPhotoUri))
+            {
+                try
+                {
+                    using (AndroidJavaClass uriClass = new AndroidJavaClass("android.net.Uri"))
+                    using (AndroidJavaObject uri = uriClass.CallStatic<AndroidJavaObject>("parse", _lastSavedPhotoUri))
+                    using (AndroidJavaObject intent = new AndroidJavaObject("android.content.Intent", "android.intent.action.SEND"))
+                    {
+                        intent.Call<AndroidJavaObject>("setType", "image/png");
+                        intent.Call<AndroidJavaObject>("putExtra", "android.intent.extra.STREAM", uri);
+                        intent.Call<AndroidJavaObject>("addFlags", 1); // FLAG_GRANT_READ_URI_PERMISSION
+                        using (AndroidJavaClass unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                        using (AndroidJavaObject activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                        using (AndroidJavaClass intentClass = new AndroidJavaClass("android.content.Intent"))
+                        using (AndroidJavaObject chooser = intentClass.CallStatic<AndroidJavaObject>("createChooser", intent, "Bagikan Foto AR Nyawang Sunda"))
+                        {
+                            activity.Call("startActivity", chooser);
+                        }
+                    }
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[CameraARController] Android share failed: " + ex.Message);
+                }
+            }
+#endif
+            if (!string.IsNullOrEmpty(_lastSavedPhotoPath))
+            {
+                string folder = Path.GetDirectoryName(_lastSavedPhotoPath);
+                if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder))
+                {
+                    Application.OpenURL("file:///" + folder.Replace('\\', '/'));
+                }
+            }
         }
     }
 }

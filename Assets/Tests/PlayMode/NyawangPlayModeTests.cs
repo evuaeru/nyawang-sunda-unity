@@ -237,6 +237,7 @@ namespace NyawangSunda.Tests.PlayMode
         public IEnumerator CameraAR_And_VuforiaBridge_NeverDeadBlackAndSupportsFallbackScan()
         {
             List<string> errors = new List<string>();
+            string capturedTestPhotoPath = null;
             string prevUnlockedPrefs = PlayerPrefs.GetString("NyawangSunda_UnlockedIds_v1", string.Empty);
             Vuforia.PlayModeType prevPlayMode = Vuforia.VuforiaConfiguration.Instance != null
                 ? Vuforia.VuforiaConfiguration.Instance.PlayMode.PlayModeType
@@ -402,10 +403,18 @@ namespace NyawangSunda.Tests.PlayMode
                 Assert.IsFalse(camCtrl.IsUsingWebcam, "Leaving CameraAR must stop WebCamTexture.");
                 Assert.IsFalse(arBridge.IsVuforiaRunning, "Leaving CameraAR must stop Vuforia.");
 
-                // Regression: when a card (e.g. Julang Ngapak) is actively locked in CameraAR,
-                // pressing the red Shutter button must open Julang Ngapak (never cycle to an unrelated card).
+                // Regression: when a card (e.g. Julang Ngapak) is tracked in CameraAR:
+                // - If live camera is active, Shutter captures & saves real AR photo (person + card + 3D model),
+                //   shows PhotoCaptureOverlay, and Info 3D opens Julang Ngapak on ARResult.
+                // - Pressing Back from ARResult MUST return to CameraAR (not Home).
                 uiManager.NavigateTo(AppScreen.CameraAR, false);
                 yield return null;
+                float camWait = Time.unscaledTime;
+                while (Time.unscaledTime - camWait < 3.5f)
+                {
+                    if (camCtrl.IsUsingVuforia || camCtrl.IsUsingWebcam || !camCtrl.IsProbingCamera) break;
+                    yield return null;
+                }
                 CulturalItemData julangTarget = CulturalDatabase.CreateAll().Find(x => x.id == "julang");
                 Assert.IsNotNull(julangTarget);
                 var recMethod = typeof(CameraARController).GetMethod("HandleVuforiaTargetRecognized",
@@ -414,15 +423,37 @@ namespace NyawangSunda.Tests.PlayMode
                 recMethod.Invoke(camCtrl, new object[] { julangTarget });
                 Button shutterBtn = FindRequired<Button>(camTr, "Btn_Camera_Shutter");
                 shutterBtn.onClick.Invoke();
-                yield return new WaitForSecondsRealtime(0.75f);
+                yield return new WaitForSecondsRealtime(0.85f);
+
+                if (camCtrl.IsUsingVuforia || camCtrl.IsUsingWebcam || camCtrl.IsUsingNativeDirectShow)
+                {
+                    Assert.IsTrue(camCtrl.IsPhotoPreviewOpen, "Shutter with live camera must capture AR photo and open PhotoCaptureOverlay.");
+                    Assert.IsFalse(string.IsNullOrEmpty(camCtrl.LastSavedPhotoPath), "Saved AR photo path must be populated.");
+                    capturedTestPhotoPath = camCtrl.LastSavedPhotoPath;
+                    Assert.IsTrue(System.IO.File.Exists(capturedTestPhotoPath), "Captured AR photo PNG must exist on disk: " + capturedTestPhotoPath);
+                    Assert.AreEqual("julang", camCtrl.LastCapturedPhotoItem?.id);
+
+                    FindRequired<Button>(camTr, "Btn_Photo_Info").onClick.Invoke();
+                    yield return new WaitForSecondsRealtime(0.45f);
+                }
+
                 Assert.AreEqual(AppScreen.ARResult, uiManager.CurrentScreen);
-                TMP_Text resTitle = FindRequired<TMP_Text>(camTr.parent.Find("Screen_ARResult"), "Result_Title");
+                Transform arResultTr = camTr.parent.Find("Screen_ARResult");
+                TMP_Text resTitle = FindRequired<TMP_Text>(arResultTr, "Result_Title");
                 Assert.AreEqual("Julang Ngapak", resTitle.text, "Shutter must open the currently tracked Julang Ngapak card.");
+
+                FindRequired<Button>(arResultTr, "Btn_Back_Result").onClick.Invoke();
+                yield return new WaitForSecondsRealtime(0.45f);
+                Assert.AreEqual(AppScreen.CameraAR, uiManager.CurrentScreen, "Back button from ARResult scanned in CameraAR must return to CameraAR.");
 
                 Assert.AreEqual(0, errors.Count, "Unhandled exceptions occurred: " + string.Join("; ", errors));
             }
             finally
             {
+                if (!string.IsNullOrEmpty(capturedTestPhotoPath) && System.IO.File.Exists(capturedTestPhotoPath))
+                {
+                    try { System.IO.File.Delete(capturedTestPhotoPath); } catch { }
+                }
                 Application.logMessageReceived -= LogHandler;
                 if (Vuforia.VuforiaConfiguration.Instance != null)
                 {

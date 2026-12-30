@@ -289,7 +289,7 @@ namespace NyawangSunda.UI
             }
 
             RefreshAllViews();
-            OpenARResult(scannedItem, false, AppScreen.Home);
+            OpenARResult(scannedItem, false, AppScreen.CameraAR);
         }
 
         private void HandleSorotanClicked()

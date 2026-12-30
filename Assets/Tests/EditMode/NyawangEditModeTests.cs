@@ -210,6 +210,9 @@ namespace NyawangSunda.Tests.EditMode
             Assert.IsNotNull(FindDeepChild(camTr, "LiveARActionBar"), "CameraAR must expose LiveARActionBar.");
             Assert.IsNotNull(FindDeepChild(camTr, "Btn_LiveAR_Detail"), "CameraAR must expose Btn_LiveAR_Detail.");
             Assert.IsNotNull(FindDeepChild(camTr, "Btn_LiveAR_Close"), "CameraAR must expose Btn_LiveAR_Close.");
+            Assert.IsNotNull(FindDeepChild(camTr, "PhotoCaptureOverlay"), "CameraAR must expose PhotoCaptureOverlay for AR photo capture.");
+            Assert.IsNotNull(FindDeepChild(camTr, "Btn_Photo_Retake"), "PhotoCaptureOverlay must expose Btn_Photo_Retake.");
+            Assert.IsNotNull(FindDeepChild(camTr, "Btn_Photo_Info"), "PhotoCaptureOverlay must expose Btn_Photo_Info.");
 
             Rect uvPortraitMirrored = CameraARController.ComputePreviewUvRect(270, false, true);
             Assert.AreEqual(1f, uvPortraitMirrored.width, 0.001f, "Portrait 270 screen horizontal mirror must not flip U vertically.");
