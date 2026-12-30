@@ -104,6 +104,13 @@ namespace NyawangSunda.Tests.EditMode
             Image ctaChevronImg = FindDeepChild(vp, "CTA_ArrowCircle")?.Find("Chevron")?.GetComponent<Image>();
             Assert.IsNotNull(ctaChevronImg, "Home CTA chevron must use vector Image sprite rather than TMP '>' glyph.");
             Assert.IsNotNull(ctaChevronImg.sprite, "CTA chevron sprite must be assigned.");
+
+            RectTransform creditLeft = FindDeepChild(vp, "Credit_Ornamen_Left")?.GetComponent<RectTransform>();
+            RectTransform creditRight = FindDeepChild(vp, "Credit_Ornamen_Right")?.GetComponent<RectTransform>();
+            Assert.IsNotNull(creditLeft, "Credit_Ornamen_Left must exist in Credit_BannerCard.");
+            Assert.IsNotNull(creditRight, "Credit_Ornamen_Right must exist in Credit_BannerCard.");
+            Assert.AreEqual(0f, creditLeft.anchorMin.x, 0.001f);
+            Assert.AreEqual(1f, creditRight.anchorMax.x, 0.001f);
         }
 
         [Test]

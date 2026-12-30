@@ -1294,9 +1294,25 @@ namespace NyawangSunda.Editor
             hbRt.anchoredPosition = new Vector2(0f, -131f);
             hbRt.sizeDelta = new Vector2(0f, 239f);
 
-            GameObject ornBg = CreateSpriteImage("Credit_Ornamen", heroBox.transform, "00_Shared/Ornaments/BG_Ornamen_Sunda.png", true);
-            StretchFull(ornBg.GetComponent<RectTransform>());
-            ornBg.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.55f);
+            GameObject ornLeft = CreateSpriteImage("Credit_Ornamen_Left", heroBox.transform, "00_Shared/Ornaments/BG_Ornamen_Sunda_Left.png", true);
+            RectTransform ornLRt = ornLeft.GetComponent<RectTransform>();
+            ornLRt.anchorMin = new Vector2(0f, 0f);
+            ornLRt.anchorMax = new Vector2(0f, 1f);
+            ornLRt.pivot = new Vector2(0f, 0.5f);
+            ornLRt.anchoredPosition = Vector2.zero;
+            ornLRt.sizeDelta = new Vector2(65.4f, 0f);
+            ornLeft.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.55f);
+            ornLeft.GetComponent<Image>().raycastTarget = false;
+
+            GameObject ornRight = CreateSpriteImage("Credit_Ornamen_Right", heroBox.transform, "00_Shared/Ornaments/BG_Ornamen_Sunda_Right.png", true);
+            RectTransform ornRRt = ornRight.GetComponent<RectTransform>();
+            ornRRt.anchorMin = new Vector2(1f, 0f);
+            ornRRt.anchorMax = new Vector2(1f, 1f);
+            ornRRt.pivot = new Vector2(1f, 0.5f);
+            ornRRt.anchoredPosition = Vector2.zero;
+            ornRRt.sizeDelta = new Vector2(65.4f, 0f);
+            ornRight.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.55f);
+            ornRight.GetComponent<Image>().raycastTarget = false;
 
             GameObject logoEmblem = CreateSpriteImage("Credit_Emblem", heroBox.transform, "01_Splash/Logo_NyawangSunda_Emblem.png", true);
             SetTopCenterRect(logoEmblem.GetComponent<RectTransform>(), 0f, 26f, 175f, 124f);
