@@ -55,6 +55,7 @@ namespace NyawangSunda.UI
 
         private bool _isExpanded;
         private bool _isAutoRotating = true;
+        private bool _isUsingLive6DOF;
         private bool _isInteracting;
         private float _resumeAutoRotateAtTime = -10f;
         private float _targetZoom = 1f;
@@ -205,6 +206,7 @@ namespace NyawangSunda.UI
         public void ShowItem(CulturalItemData item, bool studioPreviewMode)
         {
             if (item == null) return;
+            ResetLive6DOFStage();
             _isInteracting = false;
             _resumeAutoRotateAtTime = -10f;
             _targetZoom = 1f;
@@ -325,29 +327,80 @@ namespace NyawangSunda.UI
             _resumeAutoRotateAtTime = -10f;
             _targetZoom = 1f;
             _currentZoom = 1f;
+            _isUsingLive6DOF = false;
             SetPedestalVisible(false);
             ApplyStageCameraPreset(true);
             ShowCulturalModel(item);
-            if (modelSpinRoot != null) modelSpinRoot.localScale = Vector3.one;
-            _yawAngle = -14f;
-            _pitchAngle = 6f;
-            _isAutoRotating = true;
+            if (modelSpinRoot != null)
+            {
+                modelSpinRoot.localPosition = Vector3.zero;
+                modelSpinRoot.localScale = Vector3.one;
+            }
+            _yawAngle = 0f;
+            _pitchAngle = 0f;
+            _isAutoRotating = false;
             ApplyStageRotation();
+        }
+
+        public void ApplyLive6DOFPose(Vector3 localPos, Quaternion localRot, float verticalFov, float viewportAspect, bool instant)
+        {
+            if (stageCamera == null && modelSpinRoot != null && modelSpinRoot.parent != null)
+            {
+                stageCamera = modelSpinRoot.parent.GetComponentInChildren<Camera>(true);
+            }
+
+            _isUsingLive6DOF = true;
+            _isAutoRotating = false;
+
+            if (stageCamera != null)
+            {
+                stageCamera.transform.localPosition = Vector3.zero;
+                stageCamera.transform.localRotation = Quaternion.identity;
+                stageCamera.fieldOfView = verticalFov;
+                stageCamera.aspect = Mathf.Clamp(viewportAspect, 0.3f, 3.0f);
+            }
+
+            if (modelSpinRoot != null)
+            {
+                if (instant)
+                {
+                    modelSpinRoot.localPosition = localPos;
+                    modelSpinRoot.localRotation = localRot;
+                }
+                else
+                {
+                    float t = 1f - Mathf.Exp(-16f * Time.unscaledDeltaTime);
+                    modelSpinRoot.localPosition = Vector3.Lerp(modelSpinRoot.localPosition, localPos, t);
+                    modelSpinRoot.localRotation = Quaternion.Slerp(modelSpinRoot.localRotation, localRot, t);
+                }
+            }
+        }
+
+        public void ResetLive6DOFStage()
+        {
+            _isUsingLive6DOF = false;
+            if (modelSpinRoot != null)
+            {
+                modelSpinRoot.localPosition = Vector3.zero;
+                modelSpinRoot.localScale = Vector3.one;
+            }
+            if (stageCamera == null && modelSpinRoot != null && modelSpinRoot.parent != null)
+            {
+                stageCamera = modelSpinRoot.parent.GetComponentInChildren<Camera>(true);
+            }
+            if (stageCamera != null)
+            {
+                stageCamera.ResetAspect();
+            }
         }
 
         public void StepLiveSpin(float deltaTime)
         {
-            if (_isAutoRotating && !_isInteracting && modelSpinRoot != null)
+            // Live AR stays planted on the card without auto-spinning.
+            if (!_isUsingLive6DOF)
             {
-                float sinceRelease = Time.unscaledTime - _resumeAutoRotateAtTime;
-                if (sinceRelease >= 0f)
-                {
-                    float ramp = Mathf.Clamp01(sinceRelease / AutoRotateRampDuration);
-                    _yawAngle += 22f * ramp * deltaTime;
-                    ApplyStageRotation();
-                }
+                ApplyStageZoom(false);
             }
-            ApplyStageZoom(false);
         }
 
         public void BeginLiveInteraction()
@@ -565,7 +618,7 @@ namespace NyawangSunda.UI
 
         private void Update()
         {
-            if (_isAutoRotating && !_isInteracting && modelSpinRoot != null)
+            if (_isAutoRotating && !_isInteracting && !_isUsingLive6DOF && modelSpinRoot != null)
             {
                 float sinceRelease = Time.unscaledTime - _resumeAutoRotateAtTime;
                 if (sinceRelease >= 0f)
@@ -576,7 +629,10 @@ namespace NyawangSunda.UI
                 }
             }
 
-            ApplyStageZoom(false);
+            if (!_isUsingLive6DOF)
+            {
+                ApplyStageZoom(false);
+            }
 
             if (!_isDraggingSheet && bottomSheetRect != null &&
                 (Mathf.Abs(_currentSheetHeight - _targetSheetHeight) > 0.25f || Mathf.Abs(_sheetHeightVelocity) > 0.5f))

@@ -33,6 +33,7 @@ namespace NyawangSunda.UI
         public event Action OnARReady;
         public event Action<string> OnARFailed;
         public event Action<CulturalItemData> OnTargetRecognized;
+        public event Action<CulturalItemData> OnTargetLost;
 
         public void Configure(Camera cam, VuforiaBehaviour behaviour, Transform targetParent)
         {
@@ -326,6 +327,13 @@ namespace NyawangSunda.UI
                 if (_observerToItem.TryGetValue(behaviour, out CulturalItemData item) && item != null)
                 {
                     OnTargetRecognized?.Invoke(item);
+                }
+            }
+            else if (status.Status == Status.NO_POSE)
+            {
+                if (_observerToItem.TryGetValue(behaviour, out CulturalItemData item) && item != null)
+                {
+                    OnTargetLost?.Invoke(item);
                 }
             }
         }

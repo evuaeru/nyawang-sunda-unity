@@ -83,6 +83,10 @@ namespace NyawangSunda.UI
         private Vector2 _targetLivePos;
         private Vector2 _targetLiveSize = new Vector2(240f, 437f);
         private float _targetLiveRoll;
+        private bool _hasLive6DOFPose;
+        private Vector3 _targetLivePosePos;
+        private Quaternion _targetLivePoseRot = Quaternion.identity;
+        private float _liveViewportAspect = 412f / 917f;
         private float _liveSummonPopElapsed = 1f;
         private const float LiveSummonPopDuration = 0.36f;
         private const float LiveTrackIntervalLocked = 0.033f;
@@ -232,6 +236,7 @@ namespace NyawangSunda.UI
                 vuforiaBridge.OnARReady += HandleVuforiaReady;
                 vuforiaBridge.OnARFailed += HandleVuforiaFailed;
                 vuforiaBridge.OnTargetRecognized += HandleVuforiaTargetRecognized;
+                vuforiaBridge.OnTargetLost += HandleVuforiaTargetLost;
             }
         }
 
@@ -247,6 +252,7 @@ namespace NyawangSunda.UI
                 vuforiaBridge.OnARReady -= HandleVuforiaReady;
                 vuforiaBridge.OnARFailed -= HandleVuforiaFailed;
                 vuforiaBridge.OnTargetRecognized -= HandleVuforiaTargetRecognized;
+                vuforiaBridge.OnTargetLost -= HandleVuforiaTargetLost;
             }
 
             StopWebcam();
@@ -403,37 +409,71 @@ namespace NyawangSunda.UI
 
             if (liveAROverlayRaw != null && liveAROverlayRaw.gameObject.activeSelf)
             {
-                arResultController?.StepLiveSpin(Time.unscaledDeltaTime);
-                RectTransform rt = liveAROverlayRaw.rectTransform;
-                float lerpT = 1f - Mathf.Exp(-18f * Time.unscaledDeltaTime);
-                rt.anchoredPosition = Vector2.Lerp(rt.anchoredPosition, _targetLivePos, lerpT);
-                rt.sizeDelta = Vector2.Lerp(rt.sizeDelta, _targetLiveSize, lerpT);
-
-                float nextZ = Mathf.LerpAngle(rt.localEulerAngles.z, _targetLiveRoll, lerpT);
-                rt.localEulerAngles = new Vector3(0f, 0f, nextZ);
-
-                if (_liveSummonPopElapsed < LiveSummonPopDuration)
+                if (_hasLive6DOFPose)
                 {
-                    _liveSummonPopElapsed += Time.unscaledDeltaTime;
-                    float progress = Mathf.Clamp01(_liveSummonPopElapsed / LiveSummonPopDuration);
-                    float popScale = progress >= 1f
-                        ? 1f
-                        : Mathf.Max(0.12f, NyawangUIAnimator.EaseOutBack(progress, 1.35f));
-                    rt.localScale = new Vector3(popScale, popScale, 1f);
+                    arResultController?.ApplyLive6DOFPose(
+                        _targetLivePosePos,
+                        _targetLivePoseRot,
+                        CardMarkerDetector.LiveCameraVerticalFov,
+                        _liveViewportAspect,
+                        false);
+
+                    if (_liveSummonPopElapsed < LiveSummonPopDuration)
+                    {
+                        _liveSummonPopElapsed += Time.unscaledDeltaTime;
+                        float progress = Mathf.Clamp01(_liveSummonPopElapsed / LiveSummonPopDuration);
+                        float popScale = progress >= 1f
+                            ? 1f
+                            : Mathf.Max(0.15f, NyawangUIAnimator.EaseOutBack(progress, 1.35f));
+                        if (arResultController != null && liveAROverlayRaw.rectTransform != null)
+                        {
+                            liveAROverlayRaw.rectTransform.localScale = Vector3.one;
+                        }
+                        _ = popScale;
+                    }
                 }
-                else if (rt.localScale != Vector3.one)
+                else
                 {
-                    rt.localScale = Vector3.one;
+                    arResultController?.StepLiveSpin(Time.unscaledDeltaTime);
+                    RectTransform rt = liveAROverlayRaw.rectTransform;
+                    float lerpT = 1f - Mathf.Exp(-18f * Time.unscaledDeltaTime);
+                    rt.anchoredPosition = Vector2.Lerp(rt.anchoredPosition, _targetLivePos, lerpT);
+                    rt.sizeDelta = Vector2.Lerp(rt.sizeDelta, _targetLiveSize, lerpT);
+
+                    float nextZ = Mathf.LerpAngle(rt.localEulerAngles.z, _targetLiveRoll, lerpT);
+                    rt.localEulerAngles = new Vector3(0f, 0f, nextZ);
+
+                    if (_liveSummonPopElapsed < LiveSummonPopDuration)
+                    {
+                        _liveSummonPopElapsed += Time.unscaledDeltaTime;
+                        float progress = Mathf.Clamp01(_liveSummonPopElapsed / LiveSummonPopDuration);
+                        float popScale = progress >= 1f
+                            ? 1f
+                            : Mathf.Max(0.12f, NyawangUIAnimator.EaseOutBack(progress, 1.35f));
+                        rt.localScale = new Vector3(popScale, popScale, 1f);
+                    }
+                    else if (rt.localScale != Vector3.one)
+                    {
+                        rt.localScale = Vector3.one;
+                    }
                 }
             }
 
-            if (!_usingVuforia && (Time.unscaledTime - _lastLiveTrackSeenTime) > 2.0f)
+            if (!_usingVuforia && (Time.unscaledTime - _lastLiveTrackSeenTime) > 1.1f)
             {
                 ClearLiveAROverlay();
             }
         }
 
-        private void ActivateLiveAROverlay(CulturalItemData item, Vector2 cardCenter, float cardHeight, bool showScreenOverlayModel, float cardRollDeg = 0f)
+        private void ActivateLiveAROverlay(
+            CulturalItemData item,
+            Vector2 cardCenter,
+            float cardHeight,
+            bool showScreenOverlayModel,
+            float cardRollDeg = 0f,
+            bool use6DOFPose = false,
+            Vector3 posePos = default,
+            Quaternion poseRot = default)
         {
             if (item == null) return;
             bool isSame = _activeLiveItem != null && _activeLiveItem.id == item.id;
@@ -453,6 +493,43 @@ namespace NyawangSunda.UI
                 }
             }
 
+            if (showScreenOverlayModel && use6DOFPose && liveAROverlayRaw != null)
+            {
+                if (_containerRt == null) _containerRt = GetComponent<RectTransform>();
+                float vpW = _containerRt != null && _containerRt.rect.width > 1f ? _containerRt.rect.width : 412f;
+                float vpH = _containerRt != null && _containerRt.rect.height > 1f ? _containerRt.rect.height : 917f;
+                _liveViewportAspect = vpW / vpH;
+                _hasLive6DOFPose = true;
+                _targetLivePosePos = posePos;
+                _targetLivePoseRot = poseRot;
+
+                RectTransform rt = liveAROverlayRaw.rectTransform;
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.one;
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.offsetMin = Vector2.zero;
+                rt.offsetMax = Vector2.zero;
+                rt.anchoredPosition = Vector2.zero;
+                rt.localEulerAngles = Vector3.zero;
+                rt.localScale = Vector3.one;
+                liveAROverlayRaw.raycastTarget = false;
+                if (!liveAROverlayRaw.gameObject.activeSelf) liveAROverlayRaw.gameObject.SetActive(true);
+
+                arResultController?.ApplyLive6DOFPose(
+                    posePos,
+                    poseRot,
+                    CardMarkerDetector.LiveCameraVerticalFov,
+                    _liveViewportAspect,
+                    !isSame);
+
+                if (liveCardActionBar != null) liveCardActionBar.SetActive(true);
+                if (liveCardTitleLabel != null) liveCardTitleLabel.text = $"{item.title} • 3D AR";
+                if (reticleImage != null) reticleImage.color = new Color(0.24f, 0.85f, 0.48f, isSame ? 0.14f : 0.55f);
+                SetHintStatus($"3D {item.title} terkunci di atas kartu • Miringkan kartu untuk lihat sudut 3D", false);
+                return;
+            }
+
+            _hasLive6DOFPose = false;
             float targetH = Mathf.Clamp(_trackedCardHeight * 1.48f, 220f, 820f);
             float targetW = targetH * (720f / 1312f);
             float rad = cardRollDeg * Mathf.Deg2Rad;
@@ -473,6 +550,9 @@ namespace NyawangSunda.UI
                 if (showScreenOverlayModel)
                 {
                     RectTransform rt = liveAROverlayRaw.rectTransform;
+                    rt.anchorMin = new Vector2(0.5f, 0.5f);
+                    rt.anchorMax = new Vector2(0.5f, 0.5f);
+                    liveAROverlayRaw.raycastTarget = true;
                     if (!liveAROverlayRaw.gameObject.activeSelf)
                     {
                         rt.anchoredPosition = _targetLivePos;
@@ -495,12 +575,13 @@ namespace NyawangSunda.UI
             if (liveCardActionBar != null) liveCardActionBar.SetActive(true);
             if (liveCardTitleLabel != null) liveCardTitleLabel.text = $"{item.title} • 3D AR";
             if (reticleImage != null) reticleImage.color = new Color(0.24f, 0.85f, 0.48f, isSame ? 0.18f : 0.65f);
-            SetHintStatus($"3D {item.title} di atas kartu • Geser objek untuk putar", false);
+            SetHintStatus($"3D {item.title} di atas kartu", false);
         }
 
         public void ClearLiveAROverlay()
         {
             _activeLiveItem = null;
+            _hasLive6DOFPose = false;
             _trackedCardCenter = Vector2.zero;
             _trackedCardHeight = 260f;
             _trackedCardRoll = 0f;
@@ -509,12 +590,16 @@ namespace NyawangSunda.UI
             if (liveAROverlayRaw != null)
             {
                 RectTransform rt = liveAROverlayRaw.rectTransform;
+                rt.anchorMin = new Vector2(0.5f, 0.5f);
+                rt.anchorMax = new Vector2(0.5f, 0.5f);
                 rt.localScale = Vector3.one;
                 rt.localEulerAngles = Vector3.zero;
+                liveAROverlayRaw.raycastTarget = true;
                 liveAROverlayRaw.gameObject.SetActive(false);
             }
             if (liveCardActionBar != null) liveCardActionBar.SetActive(false);
             if (reticleImage != null) reticleImage.color = Color.white;
+            arResultController?.ResetLive6DOFStage();
             arResultController?.SetPedestalVisible(true);
             if (gameObject.activeInHierarchy) RefreshActiveCameraStatusHint();
         }
@@ -618,7 +703,15 @@ namespace NyawangSunda.UI
                     _pendingMatchId = _activeLiveItem.id;
                     _pendingMatchHits = 2;
                     _lastMatchCandidateTime = now;
-                    ActivateLiveAROverlay(_activeLiveItem, trackedCenter, trackedHeight, true, trackedRollDeg);
+                    ActivateLiveAROverlay(
+                        _activeLiveItem,
+                        trackedCenter,
+                        trackedHeight,
+                        true,
+                        trackedRollDeg,
+                        _markerDetector.HasValid6DOFPose,
+                        _markerDetector.LastPoseLocalPosition,
+                        _markerDetector.LastPoseLocalRotation);
                     return;
                 }
 
@@ -649,7 +742,15 @@ namespace NyawangSunda.UI
                     _pendingMatchId = match.id;
                     _pendingMatchHits = 2;
                     _lastMatchCandidateTime = now;
-                    ActivateLiveAROverlay(match, _markerDetector.LastDetectedCenter, _markerDetector.LastDetectedHeight, true, _trackedCardRoll);
+                    ActivateLiveAROverlay(
+                        match,
+                        _markerDetector.LastDetectedCenter,
+                        _markerDetector.LastDetectedHeight,
+                        true,
+                        _markerDetector.LastPoseRollDeg,
+                        _markerDetector.HasValid6DOFPose,
+                        _markerDetector.LastPoseLocalPosition,
+                        _markerDetector.LastPoseLocalRotation);
                     return;
                 }
 
@@ -668,7 +769,15 @@ namespace NyawangSunda.UI
                 {
                     _pendingMatchHits = 0;
                     _pendingMatchId = null;
-                    ActivateLiveAROverlay(match, _markerDetector.LastDetectedCenter, _markerDetector.LastDetectedHeight, true, 0f);
+                    ActivateLiveAROverlay(
+                        match,
+                        _markerDetector.LastDetectedCenter,
+                        _markerDetector.LastDetectedHeight,
+                        true,
+                        _markerDetector.LastPoseRollDeg,
+                        _markerDetector.HasValid6DOFPose,
+                        _markerDetector.LastPoseLocalPosition,
+                        _markerDetector.LastPoseLocalRotation);
                 }
                 else if (_activeLiveItem == null)
                 {
@@ -693,7 +802,7 @@ namespace NyawangSunda.UI
             _items.Clear();
             if (items != null) _items.AddRange(items);
             _isUnlockedLookup = isUnlockedLookup;
-            _markerDetector.BuildTemplates(_items);
+            _markerDetector.ClearTemplates();
             if (vuforiaBridge != null) vuforiaBridge.SetCatalogItems(_items);
             RebuildSimDrawerList();
         }
@@ -831,6 +940,14 @@ namespace NyawangSunda.UI
             if (!_isScanning && item != null)
             {
                 ActivateLiveAROverlay(item, Vector2.zero, 260f, false);
+            }
+        }
+
+        private void HandleVuforiaTargetLost(CulturalItemData item)
+        {
+            if (_activeLiveItem != null && item != null && _activeLiveItem.id == item.id && _usingVuforia)
+            {
+                ClearLiveAROverlay();
             }
         }
 

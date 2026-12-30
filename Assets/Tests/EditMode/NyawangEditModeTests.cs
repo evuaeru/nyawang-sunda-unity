@@ -378,10 +378,10 @@ namespace NyawangSunda.Tests.EditMode
                     {
                         float uScreen = (x + 0.5f) / frameW;
                         int idx = (y * frameW + x) * 4;
-                        if (uScreen >= 0.24f && uScreen <= 0.74f && vScreen >= 0.32f && vScreen <= 0.64f)
+                        if (uScreen >= 0.14f && uScreen <= 0.86f && vScreen >= 0.27f && vScreen <= 0.73f)
                         {
-                            float cu = 1f - Mathf.InverseLerp(0.24f, 0.74f, uScreen);
-                            float cv = Mathf.InverseLerp(0.32f, 0.64f, vScreen);
+                            float cu = 1f - Mathf.InverseLerp(0.14f, 0.86f, uScreen);
+                            float cv = Mathf.InverseLerp(0.27f, 0.73f, vScreen);
                             Color col = src.GetPixelBilinear(cu, cv);
                             rgba[idx] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.r * 255f), 0, 255);
                             rgba[idx + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.g * 255f), 0, 255);
@@ -398,7 +398,7 @@ namespace NyawangSunda.Tests.EditMode
                 }
 
                 bool ok = detector.TryMatchNormalizedBoxes(rgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out CulturalItemData match, out float best, out float runner);
-                Assert.IsTrue(ok, $"Expected card '{items[i].id}' to match cleanly (top={detector.LastTopCandidateId}, full={detector.LastBestFullScore:F3}, core={detector.LastBestCoreScore:F3}, best={best:F3}, runner={runner:F3}).");
+                Assert.IsTrue(ok, $"Expected card '{items[i].id}' to match cleanly (top={detector.LastTopCandidateId}, full={detector.LastBestFullScore:F3}, core={detector.LastBestCoreScore:F3}, best={best:F3}, runner={runner:F3}, dbg={detector.LastBoxDebugInfo}).");
                 Assert.AreEqual(items[i].id, match.id, $"Misclassified '{items[i].id}' as '{match.id}'.");
             }
 
@@ -447,8 +447,160 @@ namespace NyawangSunda.Tests.EditMode
             bool closeOk = detector.TryMatchNormalizedBoxes(rgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out CulturalItemData closeMatch, out float closeBest, out float closeRunner);
             Assert.IsTrue(closeOk, $"Close-up Tagog Anjing must lock accurately (top={detector.LastTopCandidateId}, full={detector.LastBestFullScore:F3}, core={detector.LastBestCoreScore:F3}, best={closeBest:F3}, runner={closeRunner:F3}, h={detector.LastDetectedHeight:F1}, c={detector.LastDetectedCenter}, dbg={detector.LastBoxDebugInfo}).");
             Assert.AreEqual("tagog", closeMatch.id, $"Close-up Tagog Anjing misclassified as '{closeMatch.id}'.");
+            Assert.IsTrue(detector.HasValid6DOFPose, "Close-up Tagog Anjing must output valid 6DOF pose.");
             Assert.GreaterOrEqual(detector.LastDetectedHeight, 480f, $"Close-up Tagog height too small: {detector.LastDetectedHeight:F1}");
             Assert.Less(Vector2.Distance(detector.LastDetectedCenter, Vector2.zero), 45f, $"Close-up Tagog center drifted: {detector.LastDetectedCenter}");
+        }
+
+        [Test]
+        public void CardMarkerDetector_PerspectiveTilt_Decomposes6DOFElevation_AndRejectsRealDesk()
+        {
+            EditorSceneManager.OpenScene(MainScenePath, OpenSceneMode.Single);
+            Transform vp = GameObject.Find("PhoneViewport").transform;
+            Transform camScreen = vp.Find("Screen_CameraAR");
+            camScreen.gameObject.SetActive(true);
+            Transform rawCam = camScreen.Find("WebCamPreview");
+            rawCam.gameObject.SetActive(true);
+            RectTransform rawRt = rawCam.GetComponent<RectTransform>();
+            rawRt.anchorMin = Vector2.zero; rawRt.anchorMax = Vector2.one;
+            rawRt.offsetMin = Vector2.zero; rawRt.offsetMax = Vector2.zero;
+            rawRt.localEulerAngles = Vector3.zero;
+            Rect uvRect = new Rect(0f, 0f, 1f, 1f);
+            RectTransform camRt = camScreen.GetComponent<RectTransform>();
+            RectTransform reticleRt = camScreen.Find("Reticle_ScanFrame").GetComponent<RectTransform>();
+            Canvas.ForceUpdateCanvases();
+
+            List<CulturalItemData> items = new List<CulturalItemData>();
+            for (int i = 0; i < CulturalDatabase.Seeds.Length; i++)
+            {
+                var seed = CulturalDatabase.Seeds[i];
+                items.Add(new CulturalItemData
+                {
+                    id = seed.Id,
+                    title = seed.Title,
+                    markerTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(seed.MarkerAssetPath)
+                });
+            }
+
+            CardMarkerDetector detector = new CardMarkerDetector();
+            detector.BuildTemplates(items);
+
+            // 1. Synthetic 35-degree pitched card (top edge narrower/further away than bottom edge)
+            const int frameW = 240;
+            const int frameH = 520;
+            byte[] rgba = new byte[frameW * frameH * 4];
+            float fovRad = CardMarkerDetector.LiveCameraVerticalFov * Mathf.Deg2Rad;
+            float fy = (frameH * 0.5f) / Mathf.Tan(fovRad * 0.5f);
+            float fx = fy;
+            float cx = frameW * 0.5f;
+            float cy = frameH * 0.5f;
+            Quaternion tiltRot = Quaternion.Euler(-35f, 0f, 10f); // Card laid back 35 deg + slight roll
+            Vector3 cardCenter = new Vector3(0f, 0f, 4.0f);
+            Vector3 normal = tiltRot * Vector3.back;
+            float cardW = CardMarkerDetector.CardPhysicalWidth;
+            float cardH = CardMarkerDetector.CardPhysicalHeight;
+            Texture2D jolopongTex = items[9].markerTexture;
+
+            for (int y = 0; y < frameH; y++)
+            {
+                for (int x = 0; x < frameW; x++)
+                {
+                    Vector3 ray = new Vector3((x + 0.5f - cx) / fx, (y + 0.5f - cy) / fy, 1f);
+                    float denom = Vector3.Dot(ray, normal);
+                    int idx = (y * frameW + x) * 4;
+                    bool hitCard = false;
+                    if (Mathf.Abs(denom) > 1e-5f)
+                    {
+                        float t = Vector3.Dot(cardCenter, normal) / denom;
+                        if (t > 0f)
+                        {
+                            Vector3 p = ray * t - cardCenter;
+                            Vector3 local = Quaternion.Inverse(tiltRot) * p;
+                            float cu = local.x / cardW + 0.5f;
+                            float cv = local.y / cardH + 0.5f;
+                            if (cu >= 0f && cu <= 1f && cv >= 0f && cv <= 1f)
+                            {
+                                Color col = jolopongTex.GetPixelBilinear(cu, cv);
+                                rgba[idx] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.r * 255f), 0, 255);
+                                rgba[idx + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.g * 255f), 0, 255);
+                                rgba[idx + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(col.b * 255f), 0, 255);
+                                hitCard = true;
+                            }
+                        }
+                    }
+                    if (!hitCard)
+                    {
+                        rgba[idx] = 38; rgba[idx + 1] = 38; rgba[idx + 2] = 44;
+                    }
+                    rgba[idx + 3] = 255;
+                }
+            }
+
+            bool tiltOk = detector.TryMatchNormalizedBoxes(rgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out CulturalItemData tiltMatch, out float tiltBest, out _);
+            Assert.IsTrue(tiltOk, $"Perspective-tilted Jolopong must lock (dbg={detector.LastBoxDebugInfo})");
+            Assert.AreEqual("jolopong", tiltMatch.id);
+            Assert.IsTrue(detector.HasValid6DOFPose, "Must output valid 6DOF pose for tilted card.");
+            Vector3 estNormal = detector.LastPoseLocalRotation * Vector3.up;
+            float normalAngle = Vector3.Angle(estNormal, Vector3.back);
+            TestContext.Out.WriteLine($"[TiltTest] match={tiltMatch.id} inl={detector.LastInlierCount} core={tiltBest:F3} normalAngle={normalAngle:F1}deg pos={detector.LastPoseLocalPosition:F2} dbg={detector.LastBoxDebugInfo}");
+
+            // 2. Verify against Master's 3 real uploaded live-camera screenshots if present on disk
+            string upDir = @"G:\Ciel\Profile\.gemini\antigravity\brain\0d1664e9-0f1c-42e1-a4a2-16cc8584c913\.user_uploaded";
+            (string file, string expectedId)[] realShots =
+            {
+                ("media_1798631322285_e172d636.jpg", null),       // desk + black controller -> MUST REJECT
+                ("media_1798631322311_1875f484.jpg", "jolopong"), // tilted 10 Jolopong w/ glare -> MUST LOCK jolopong
+                ("media_1798630316334_d63e520a.jpg", "tagog")     // close-up 12 Tagog Anjing -> MUST LOCK tagog
+            };
+
+            foreach (var shot in realShots)
+            {
+                string fullPath = Path.Combine(upDir, shot.file);
+                if (!File.Exists(fullPath)) continue;
+
+                byte[] bytes = File.ReadAllBytes(fullPath);
+                Texture2D fullTex = new Texture2D(2, 2);
+                fullTex.LoadImage(bytes);
+
+                // Extract centered 412:917 phone viewport (matching Unity Game view screenshot geometry)
+                int cropH = Mathf.RoundToInt(fullTex.height * 0.89f);
+                int cropW = Mathf.RoundToInt(cropH * (412f / 917f));
+                int startX = (fullTex.width - cropW) / 2;
+                int startY = (fullTex.height - cropH) / 2;
+
+                byte[] shotRgba = new byte[frameW * frameH * 4];
+                for (int y = 0; y < frameH; y++)
+                {
+                    int sy = Mathf.Clamp(startY + Mathf.RoundToInt((y + 0.5f) / frameH * cropH), 0, fullTex.height - 1);
+                    for (int x = 0; x < frameW; x++)
+                    {
+                        int sx = Mathf.Clamp(startX + Mathf.RoundToInt((x + 0.5f) / frameW * cropW), 0, fullTex.width - 1);
+                        Color c = fullTex.GetPixel(sx, sy);
+                        int idx = (y * frameW + x) * 4;
+                        shotRgba[idx] = (byte)Mathf.Clamp(Mathf.RoundToInt(c.r * 255f), 0, 255);
+                        shotRgba[idx + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(c.g * 255f), 0, 255);
+                        shotRgba[idx + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(c.b * 255f), 0, 255);
+                        shotRgba[idx + 3] = 255;
+                    }
+                }
+                Object.DestroyImmediate(fullTex);
+
+                bool got = detector.TryMatchNormalizedBoxes(shotRgba, frameW, frameH, camRt, reticleRt, rawRt, uvRect, out CulturalItemData realMatch, out float realBest, out float realRun);
+                TestContext.Out.WriteLine($"[RealShot] {shot.file} expected={shot.expectedId ?? "NONE"} got={(got ? realMatch.id : "NONE")} dbg={detector.LastBoxDebugInfo}");
+
+                if (shot.expectedId == null)
+                {
+                    Assert.IsFalse(got, $"Real desk/controller screenshot MUST NOT trigger a false card match (got {(got ? realMatch.id : "none")}, dbg={detector.LastBoxDebugInfo}).");
+                }
+                else
+                {
+                    Assert.IsTrue(got, $"Real screenshot '{shot.file}' expected '{shot.expectedId}' to lock (dbg={detector.LastBoxDebugInfo}).");
+                    Assert.AreEqual(shot.expectedId, realMatch.id, $"Real screenshot '{shot.file}' misclassified as '{realMatch.id}' (dbg={detector.LastBoxDebugInfo}).");
+                }
+            }
+
+            Assert.Greater(normalAngle, 18f, $"Expected card normal to follow 35 deg elevation tilt, got {normalAngle:F1} deg.");
+            Assert.Less(normalAngle, 55f, $"Decomposed tilt angle wildly off: {normalAngle:F1} deg.");
         }
 
         [Test]
