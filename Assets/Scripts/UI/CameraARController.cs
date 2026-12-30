@@ -896,30 +896,24 @@ namespace NyawangSunda.UI
             yield return StartCoroutine(ProbeAndStartWebcamRoutine());
             _cameraInitCo = null;
 #else
-            if (NativeDirectShowCamera.IsSupportedPlatform)
-            {
-                yield return StartCoroutine(ProbeAndStartNativeDirectShowRoutine());
-                if (_usingNativeDirectShow)
-                {
-                    _cameraInitCo = null;
-                    yield break;
-                }
-            }
-
+            // Prioritize real Vuforia Engine 11 Webcam Play Mode on compatible cameras
+            // (Iriun Webcam, DroidCam, OBS Virtual Camera, physical webcams).
             yield return StartCoroutine(ProbeAndStartWebcamRoutine());
 
-            if (_usingWebcam && !string.IsNullOrEmpty(_verifiedWebcamDevice) && !IsVirtualDeviceName(_verifiedWebcamDevice) && Application.isEditor && vuforiaBridge != null)
+            if (_usingWebcam && !string.IsNullOrEmpty(_verifiedWebcamDevice) && !IsDirectShowOnlyVirtualDevice(_verifiedWebcamDevice) && Application.isEditor && vuforiaBridge != null)
             {
-                // Physical non-virtual webcam verified cleanly; hand over to Vuforia WEBCAM mode when available.
                 string dev = _verifiedWebcamDevice;
                 StopWebcam();
+                yield return null;
+                yield return null;
+
                 _vuforiaFailedFlag = false;
                 vuforiaBridge.SetEditorWebcamDevice(dev);
                 vuforiaBridge.SetEditorPlayMode(Vuforia.PlayModeType.WEBCAM);
                 vuforiaBridge.ActivateAR();
 
                 float vWait = 0f;
-                while (!_usingVuforia && !_vuforiaFailedFlag && vWait < 2.5f)
+                while (!_usingVuforia && !_vuforiaFailedFlag && vWait < 3.5f)
                 {
                     if (!gameObject.activeInHierarchy)
                     {
@@ -930,11 +924,32 @@ namespace NyawangSunda.UI
                     yield return null;
                 }
 
-                if (!_usingVuforia)
+                if (_usingVuforia)
                 {
-                    vuforiaBridge.DeactivateAR();
-                    yield return StartCoroutine(StartSingleWebcamDeviceRoutine(dev, 1.4f));
+                    _cameraInitCo = null;
+                    yield break;
                 }
+
+                vuforiaBridge.DeactivateAR();
+                if (NativeDirectShowCamera.IsSupportedPlatform)
+                {
+                    yield return StartCoroutine(ProbeAndStartNativeDirectShowRoutine());
+                    if (_usingNativeDirectShow)
+                    {
+                        _cameraInitCo = null;
+                        yield break;
+                    }
+                }
+                yield return StartCoroutine(StartSingleWebcamDeviceRoutine(dev, 1.4f));
+                _cameraInitCo = null;
+                yield break;
+            }
+
+            // Fallback to Win64 DirectShow capture for virtual cameras like vivo Virtual Camera
+            // whose SampleCB buffers return black in Unity WebCamTexture.
+            if (NativeDirectShowCamera.IsSupportedPlatform)
+            {
+                yield return StartCoroutine(ProbeAndStartNativeDirectShowRoutine());
             }
 
             _cameraInitCo = null;
@@ -950,7 +965,7 @@ namespace NyawangSunda.UI
             if (screenBackgroundImage != null) screenBackgroundImage.color = Color.clear;
             if (cameraRawImage != null) cameraRawImage.gameObject.SetActive(false);
             if (fallbackBackdrop != null) fallbackBackdrop.gameObject.SetActive(false);
-            SetHintStatus("Arahkan kotak bidik ke kartu fisik budaya", true);
+            RefreshActiveCameraStatusHint();
         }
 
         private void HandleVuforiaFailed(string reason)
@@ -1074,7 +1089,12 @@ namespace NyawangSunda.UI
                 new Vector2Int(640, 480),  // Standard VGA fallback
                 new Vector2Int(1280, 720)  // HD fallback
             };
-            Vector2Int[] virtualCandidates =
+            Vector2Int[] vuforiaFriendlyVirtualCandidates =
+            {
+                Vector2Int.zero,
+                new Vector2Int(1280, 720)
+            };
+            Vector2Int[] dsOnlyVirtualCandidates =
             {
                 Vector2Int.zero
             };
@@ -1082,9 +1102,10 @@ namespace NyawangSunda.UI
             for (int d = 0; d < _orderedWebcamNames.Count; d++)
             {
                 string devName = _orderedWebcamNames[d];
+                bool isDsOnly = IsDirectShowOnlyVirtualDevice(devName);
                 bool isVirtual = IsVirtualDeviceName(devName);
-                Vector2Int[] candidates = isVirtual ? virtualCandidates : physicalCandidates;
-                float timeout = isVirtual ? 0.45f : 1.4f;
+                Vector2Int[] candidates = isDsOnly ? dsOnlyVirtualCandidates : (isVirtual ? vuforiaFriendlyVirtualCandidates : physicalCandidates);
+                float timeout = isDsOnly ? 0.45f : (isVirtual ? 1.2f : 1.4f);
 
                 for (int r = 0; r < candidates.Length; r++)
                 {
@@ -1201,6 +1222,21 @@ namespace NyawangSunda.UI
             ShowFallbackBackdrop("Kamera belum aktif. Ketuk shutter atau Pilih Kartu di kanan atas");
         }
 
+        private static bool IsDirectShowOnlyVirtualDevice(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.IndexOf("vivo Virtual", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("Office Kit", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool IsVuforiaFriendlyPhoneCam(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.IndexOf("Iriun", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("DroidCam", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   name.IndexOf("EpocCam", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         private static bool IsVirtualDeviceName(string name)
         {
             if (string.IsNullOrEmpty(name)) return false;
@@ -1242,33 +1278,31 @@ namespace NyawangSunda.UI
 
         private static List<string> OrderCameraDevices(WebCamDevice[] devices)
         {
-            List<string> physicalRear = new List<string>();
-            List<string> physicalOther = new List<string>();
-            List<string> virtualCams = new List<string>();
+            List<string> priorityRearAndPhone = new List<string>();
+            List<string> physicalOtherAndObs = new List<string>();
+            List<string> dsOnlyVirtual = new List<string>();
 
             for (int i = 0; i < devices.Length; i++)
             {
                 string name = devices[i].name ?? string.Empty;
-                bool isVirtual = name.IndexOf("Virtual", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                 name.IndexOf("OBS", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (isVirtual)
+                if (IsDirectShowOnlyVirtualDevice(name))
                 {
-                    virtualCams.Add(name);
+                    dsOnlyVirtual.Add(name);
                 }
-                else if (!devices[i].isFrontFacing)
+                else if (IsVuforiaFriendlyPhoneCam(name) || (!IsVirtualDeviceName(name) && !devices[i].isFrontFacing))
                 {
-                    physicalRear.Add(name);
+                    priorityRearAndPhone.Add(name);
                 }
                 else
                 {
-                    physicalOther.Add(name);
+                    physicalOtherAndObs.Add(name);
                 }
             }
 
             List<string> result = new List<string>(devices.Length);
-            result.AddRange(physicalRear);
-            result.AddRange(physicalOther);
-            result.AddRange(virtualCams);
+            result.AddRange(priorityRearAndPhone);
+            result.AddRange(physicalOtherAndObs);
+            result.AddRange(dsOnlyVirtual);
             return result;
         }
 
@@ -1634,7 +1668,16 @@ namespace NyawangSunda.UI
             if (hintStatusText == null) return;
             if (_usingVuforia)
             {
-                SetHintStatus("Arahkan kotak bidik ke kartu fisik budaya", true);
+                if (Application.isEditor)
+                {
+                    string dev = vuforiaBridge != null ? vuforiaBridge.ActiveWebcamDeviceName : string.Empty;
+                    string src = string.IsNullOrEmpty(dev) ? "Vuforia AR aktif" : $"Vuforia AR ({dev})";
+                    SetHintStatus($"{src} • Arahkan ke kartu budaya", false);
+                }
+                else
+                {
+                    SetHintStatus("Arahkan kotak bidik ke kartu fisik budaya", true);
+                }
                 return;
             }
             if (_usingNativeDirectShow && _nativeCamera != null)
@@ -1808,6 +1851,22 @@ namespace NyawangSunda.UI
 
             if (_usingVuforia)
             {
+                if (Application.isEditor)
+                {
+                    if (vuforiaBridge != null) vuforiaBridge.DeactivateAR();
+                    _usingVuforia = false;
+                    if (_cameraInitCo != null) StopCoroutine(_cameraInitCo);
+                    if (NativeDirectShowCamera.IsSupportedPlatform)
+                    {
+                        _cameraInitCo = StartCoroutine(ProbeAndStartNativeDirectShowRoutine());
+                    }
+                    else
+                    {
+                        _cameraInitCo = StartCoroutine(ProbeAndStartWebcamRoutine());
+                    }
+                    return;
+                }
+
                 // Vuforia operates rear AR tracking; switching to front switches to WebCamTexture front camera.
                 WebCamDevice[] mobileDevs = WebCamTexture.devices;
                 if (mobileDevs != null && mobileDevs.Length >= 2)

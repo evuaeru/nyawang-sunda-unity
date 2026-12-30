@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<QCARConfig>
+  <Tracking>
+    <ImageTarget name="tagog" size="0.100000 0.139746" />
+    <ImageTarget name="julang" size="0.100000 0.139746" />
+    <ImageTarget name="jolopong" size="0.100000 0.139746" />
+    <ImageTarget name="badak" size="0.100000 0.139746" />
+    <ImageTarget name="ganasan" size="0.100000 0.139746" />
+    <ImageTarget name="kujangrusa" size="0.100000 0.139746" />
+    <ImageTarget name="merak" size="0.100000 0.139746" />
+    <ImageTarget name="megamendung" size="0.100000 0.139746" />
+    <ImageTarget name="aniani" size="0.100000 0.139746" />
+    <ImageTarget name="patik" size="0.100000 0.139746" />
+    <ImageTarget name="bedog" size="0.100000 0.139746" />
+    <ImageTarget name="kujang" size="0.100000 0.139746" />
+  </Tracking>
+</QCARConfig>

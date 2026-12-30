@@ -323,6 +323,11 @@ namespace NyawangSunda.Tests.PlayMode
                 Assert.IsFalse(hintTxt.text.Contains("\u2014"), "Camera status hint must not contain AI em-dashes.");
 
                 // Explicit test: Vuforia Engine initializes cleanly in SIMULATOR mode without manual LicenseKey popups or error handlers
+                if (arBridge.IsVuforiaInitialized || arBridge.IsVuforiaRunning)
+                {
+                    arBridge.DeactivateAR();
+                    yield return null;
+                }
                 arBridge.SetEditorPlayMode(Vuforia.PlayModeType.SIMULATOR);
                 arBridge.ActivateAR();
                 float vWait = 0f;
@@ -333,6 +338,7 @@ namespace NyawangSunda.Tests.PlayMode
                 }
                 Assert.IsTrue(arBridge.IsVuforiaInitialized, "Vuforia Engine must initialize cleanly via installed package & pre-accepted EULA.");
                 Assert.IsTrue(arBridge.IsVuforiaRunning, "Vuforia Engine must reach running state in Simulator mode.");
+                TestContext.Out.WriteLine($"[VuforiaDiag] dbTargets={arBridge.LoadedDatabaseTargetCount} runtimeTargets={arBridge.LoadedRuntimeTargetCount} webcam='{arBridge.ActiveWebcamDeviceName}'");
                 Assert.IsNull(arBridge.GetComponent<DefaultInitializationErrorHandler>());
                 arBridge.DeactivateAR();
                 arBridge.SetEditorPlayMode(prevPlayMode);

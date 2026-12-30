@@ -21,6 +21,8 @@ namespace NyawangSunda.UI
         private readonly Dictionary<ObserverBehaviour, CulturalItemData> _observerToItem = new Dictionary<ObserverBehaviour, CulturalItemData>();
         private readonly List<Texture2D> _runtimeTargetTextures = new List<Texture2D>();
 
+        public const string DeviceDatabaseRelativePath = "Vuforia/NyawangSundaCards.xml";
+
         private bool _eventsHooked;
         private bool _targetsCreated;
         private bool _arActiveRequested;
@@ -29,6 +31,10 @@ namespace NyawangSunda.UI
         public bool IsVuforiaInitialized => VuforiaApplication.Instance != null && VuforiaApplication.Instance.IsInitialized;
         public bool IsVuforiaRunning => VuforiaApplication.Instance != null && VuforiaApplication.Instance.IsRunning;
         public string LastErrorMessage { get; private set; } = string.Empty;
+        public string ActiveWebcamDeviceName { get; private set; } = string.Empty;
+        public int LoadedDatabaseTargetCount { get; private set; }
+        public int LoadedRuntimeTargetCount { get; private set; }
+        public bool UsingDeviceDatabase => LoadedDatabaseTargetCount > 0;
 
         public event Action OnARReady;
         public event Action<string> OnARFailed;
@@ -99,13 +105,14 @@ namespace NyawangSunda.UI
 
         public void SetEditorWebcamDevice(string deviceName)
         {
+            ActiveWebcamDeviceName = deviceName ?? string.Empty;
 #if UNITY_EDITOR
             try
             {
                 VuforiaConfiguration cfg = VuforiaConfiguration.Instance;
                 if (cfg != null && cfg.WebCam != null)
                 {
-                    cfg.WebCam.DeviceNameSetInEditor = deviceName ?? string.Empty;
+                    cfg.WebCam.DeviceNameSetInEditor = ActiveWebcamDeviceName;
                 }
             }
             catch
@@ -218,6 +225,14 @@ namespace NyawangSunda.UI
         private void HandleVuforiaStarted()
         {
             if (!_arActiveRequested) return;
+            try
+            {
+                VuforiaBehaviour.Instance?.CameraDevice?.SetFocusMode(FocusMode.FOCUS_MODE_CONTINUOUSAUTO);
+            }
+            catch
+            {
+                // Desktop webcams may not expose continuous autofocus
+            }
             EnsureInstantImageTargets();
             OnARReady?.Invoke();
         }
@@ -238,47 +253,83 @@ namespace NyawangSunda.UI
             }
 
             _targetsCreated = true;
+            LoadedDatabaseTargetCount = 0;
+            LoadedRuntimeTargetCount = 0;
+
+            bool tryDeviceDatabase = true;
+#if UNITY_EDITOR || UNITY_STANDALONE
+            string dbDiskPath = System.IO.Path.Combine(Application.streamingAssetsPath, "Vuforia", "NyawangSundaCards.xml");
+            tryDeviceDatabase = System.IO.File.Exists(dbDiskPath);
+#endif
 
             for (int i = 0; i < _catalogItems.Count; i++)
             {
                 CulturalItemData item = _catalogItems[i];
-                if (item == null || (item.markerTexture == null && item.unlockedSprite == null)) continue;
+                if (item == null) continue;
 
                 try
                 {
-                    Texture2D readableTex;
-                    bool markerReadyForVuforia = item.markerTexture != null
-                        && item.markerTexture.isReadable
-                        && (item.markerTexture.format == TextureFormat.RGB24 || item.markerTexture.format == TextureFormat.RGBA32)
-                        && item.markerTexture.width <= 1024
-                        && item.markerTexture.height <= 1024;
-                    if (markerReadyForVuforia)
+                    ImageTargetBehaviour target = null;
+                    if (tryDeviceDatabase)
                     {
-                        readableTex = item.markerTexture;
-                    }
-                    else if (item.markerTexture != null)
-                    {
-                        readableTex = ExtractReadableTexture(item.markerTexture);
-                        if (readableTex != null)
+                        try
                         {
-                            _runtimeTargetTextures.Add(readableTex);
+                            target = VuforiaBehaviour.Instance.ObserverFactory.CreateImageTarget(DeviceDatabaseRelativePath, item.id);
+                            if (target != null)
+                            {
+                                target.gameObject.name = "Card_" + item.id;
+                                LoadedDatabaseTargetCount++;
+                            }
                         }
-                    }
-                    else
-                    {
-                        readableTex = ExtractReadableTexture(item.unlockedSprite);
-                        if (readableTex != null)
+                        catch (Exception dbEx)
                         {
-                            _runtimeTargetTextures.Add(readableTex);
+                            Debug.LogWarning($"[VuforiaARBridge] DeviceDB fallback for {item.id}: {dbEx.Message}");
+                            target = null;
                         }
                     }
 
-                    if (readableTex == null) continue;
+                    if (target == null)
+                    {
+                        if (item.markerTexture == null && item.unlockedSprite == null) continue;
 
-                    ImageTargetBehaviour target = VuforiaBehaviour.Instance.ObserverFactory.CreateImageTarget(
-                        readableTex,
-                        0.10f,
-                        "Card_" + item.id);
+                        Texture2D readableTex;
+                        bool markerReadyForVuforia = item.markerTexture != null
+                            && item.markerTexture.isReadable
+                            && (item.markerTexture.format == TextureFormat.RGB24 || item.markerTexture.format == TextureFormat.RGBA32)
+                            && item.markerTexture.width <= 1024
+                            && item.markerTexture.height <= 1024;
+                        if (markerReadyForVuforia)
+                        {
+                            readableTex = item.markerTexture;
+                        }
+                        else if (item.markerTexture != null)
+                        {
+                            readableTex = ExtractReadableTexture(item.markerTexture);
+                            if (readableTex != null)
+                            {
+                                _runtimeTargetTextures.Add(readableTex);
+                            }
+                        }
+                        else
+                        {
+                            readableTex = ExtractReadableTexture(item.unlockedSprite);
+                            if (readableTex != null)
+                            {
+                                _runtimeTargetTextures.Add(readableTex);
+                            }
+                        }
+
+                        if (readableTex == null) continue;
+
+                        target = VuforiaBehaviour.Instance.ObserverFactory.CreateImageTarget(
+                            readableTex,
+                            0.10f,
+                            "Card_" + item.id);
+                        if (target != null)
+                        {
+                            LoadedRuntimeTargetCount++;
+                        }
+                    }
 
                     if (target != null)
                     {
@@ -308,7 +359,8 @@ namespace NyawangSunda.UI
                             }
                         }
 
-                        target.gameObject.AddComponent<DefaultObserverEventHandler>();
+                        DefaultObserverEventHandler handler = target.gameObject.AddComponent<DefaultObserverEventHandler>();
+                        handler.StatusFilter = DefaultObserverEventHandler.TrackingStatusFilter.Tracked_ExtendedTracked;
                         _observerToItem[target] = item;
                         target.OnTargetStatusChanged += HandleTargetStatusChanged;
                     }
@@ -319,7 +371,7 @@ namespace NyawangSunda.UI
                 }
             }
 
-            Debug.Log($"[VuforiaARBridge] Registered {_observerToItem.Count}/{_catalogItems.Count} Vuforia ImageTargets.");
+            Debug.Log($"[VuforiaARBridge] Registered {_observerToItem.Count}/{_catalogItems.Count} Vuforia ImageTargets (database={LoadedDatabaseTargetCount}, runtime={LoadedRuntimeTargetCount}).");
         }
 
         private void HandleTargetStatusChanged(ObserverBehaviour behaviour, TargetStatus status)
@@ -358,6 +410,8 @@ namespace NyawangSunda.UI
                 if (_runtimeTargetTextures[i] != null) Destroy(_runtimeTargetTextures[i]);
             }
             _runtimeTargetTextures.Clear();
+            LoadedDatabaseTargetCount = 0;
+            LoadedRuntimeTargetCount = 0;
             _targetsCreated = false;
         }
 
