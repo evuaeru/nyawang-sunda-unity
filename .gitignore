@@ -11,6 +11,7 @@
 /[Mm]emoryCaptures/
 /[Rr]ecordings/
 /[Qq][Cc][Aa][Rr]/
+/.utmp/
 
 # Visual Studio / Rider / IDE cache files
 .vs/
